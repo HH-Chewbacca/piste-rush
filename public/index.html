@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Piste Rush</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0c1624">
+<meta name="claude:search" content="Piste Rush is a first-person skiing game played in the browser. You steer left and right down a forest piste, dodging other skiers, snowboarders and ski school groups following a guide in a red jacket. Turning scrubs off speed, and how much depends on the surface: groomed snow, ice, soft snow, steep pitches and narrow cat tracks. Arcade ski simulator, downhill dodging game.">
+<style>
+:root{--ink:#0c1624;--snow:#f4f7fa;--net:#f26b21;--red:#d81e28}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#aab6c2;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--snow);-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#btns{position:fixed;top:calc(10px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));display:flex;gap:8px;z-index:3}
+#btns button{width:42px;height:42px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:rgba(12,22,36,.55);color:var(--snow);font:700 16px system-ui;cursor:pointer}
+#btns button.off{opacity:.45;text-decoration:line-through}
+#ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));background:rgba(12,22,36,.35);z-index:2}
+#ov.hide{display:none}
+.card{max-width:440px;width:100%;max-height:100%;overflow:auto;background:rgba(12,22,36,.82);border:1px solid rgba(255,255,255,.16);border-radius:20px;padding:22px 22px 18px;text-align:center;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.card h1{margin:0 0 6px;font-size:34px;letter-spacing:.02em;font-weight:800;font-style:italic}
+.card h1 span{color:var(--net)}
+.card p{margin:8px 0;font-size:15px;line-height:1.45;color:#d5dde6}
+.card ul{margin:10px 0;padding:0;list-style:none;text-align:left;font-size:14px;line-height:1.4;color:#d5dde6}
+.card li{padding:5px 0 5px 22px;position:relative}
+.card li i{position:absolute;left:0;top:10px;width:12px;height:12px;border-radius:3px}
+#stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+#stats:empty{display:none}
+#stats div{background:rgba(255,255,255,.08);border-radius:12px;padding:8px 6px;font-size:12px;color:#aebbc9}
+#stats b{display:block;font-size:20px;color:var(--snow)}
+#go{margin-top:8px;width:100%;padding:14px;border:0;border-radius:14px;background:var(--net);color:#fff;font:800 18px system-ui;cursor:pointer}
+.hint{font-size:12px!important;color:#93a2b3!important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="btns"><button id="bs" aria-label="Sound on or off">&#9834;</button><button id="bp" aria-label="Pause">II</button></div>
+<div id="ov"><div class="card">
+  <h1 id="ot">Piste <span>Rush</span></h1>
+  <div id="ob"></div>
+  <div id="stats"></div>
+  <button id="go">Start run</button>
+  <p class="hint" id="oh">Keyboard: arrow keys or A / D. Touch: hold the left or right side of the screen.</p>
+</div></div>
+<script>
+'use strict';
+/* ============================================================
+   Piste Rush - first-person ski dodging game
+   World: x = across the hill (m), z = down the hill (m), y = height (m)
+   ============================================================ */
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, F = 600, CX = 0, CY = 0;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  F = Math.max(W, H * 0.75) * 0.62; CX = W / 2; CY = H * 0.40;
+}
+addEventListener('resize', resize); resize();
+
+const SEG = 3, DRAW = 120, G = 9.81;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+function rng(seed){ let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+/* ---------- Surfaces: how much a turn brakes you on each ---------- */
+const SURF = {
+  groomed:{name:'Groomed',  grip:1.0,  steer:1.0,  mu:0.04,  note:'turns brake normally',      col:[245,248,251], bar:'#f4f7fa'},
+  steep:  {name:'Steep',    grip:0.85, steer:1.0,  mu:0.04,  note:'speed builds fast',         col:[245,248,251], bar:'#e0463c'},
+  ice:    {name:'Ice',      grip:0.35, steer:0.6,  mu:0.02,  note:'turns barely slow you',     col:[203,224,238], bar:'#7fc4ea'},
+  soft:   {name:'Soft snow',grip:1.7,  steer:0.9,  mu:0.085, note:'turns brake hard',          col:[251,247,238], bar:'#e8d6a8'},
+  track:  {name:'Cat track',grip:1.0,  steer:1.0,  mu:0.04,  note:'narrow, nowhere to hide',   col:[240,244,248], bar:'#9aa7b5'}
+};
+const FOG = [208, 217, 226], OFF = [226, 233, 241];
+
+/* ---------- Course ---------- */
+let C = null;
+function build(level){
+  const R = rng(9001 + level * 131);
+  const secs = []; let L = 0;
+  const add = (t, len, a, w) => { secs.push({t, z0:L, len, a, w}); L += len; };
+  add('groomed', 220, 13, 17);
+  const target = 2100 + Math.min(level, 5) * 160;
+  const opts = [['groomed',3],['steep',2],['ice',2],['soft',2],['track',1.6]];
+  let last = 'groomed';
+  while (L < target){
+    const pool = opts.filter(o => o[0] !== last);
+    let tot = 0; pool.forEach(o => tot += o[1]);
+    let r = R() * tot, t = pool[0][0];
+    for (const o of pool){ r -= o[1]; if (r <= 0){ t = o[0]; break; } }
+    const len = 170 + R() * 190;
+    let a, w;
+    if (t === 'groomed'){ a = 12 + R()*5; w = 14 + R()*5; }
+    else if (t === 'steep'){ a = 21 + R()*5; w = 13 + R()*4; }
+    else if (t === 'ice'){ a = 14 + R()*6; w = 13 + R()*4; }
+    else if (t === 'soft'){ a = 11 + R()*5; w = 15 + R()*5; }
+    else { a = 7 + R()*2; w = 7.5 + R()*1.5; }
+    add(t, len, a, w); last = t;
+  }
+  add('groomed', 220, 9, 18);
+  const finish = L - 70;
+  const n = Math.ceil(L / SEG) + DRAW + 40;
+  const typ = new Array(n), al = new Float32Array(n), wd = new Float32Array(n), cx = new Float32Array(n), y = new Float32Array(n);
+  let si = 0;
+  for (let i = 0; i < n; i++){
+    const z = i * SEG;
+    while (si < secs.length - 1 && z >= secs[si].z0 + secs[si].len) si++;
+    const s = secs[si];
+    typ[i] = s.t; al[i] = (z > L ? 4 : s.a) * Math.PI / 180; wd[i] = s.w;
+  }
+  const blur = (arr) => { for (let p = 0; p < 2; p++){ const c = Float32Array.from(arr); for (let i = 0; i < n; i++){ let s = 0, k = 0; for (let j = -7; j <= 7; j++){ const q = i + j; if (q >= 0 && q < n){ s += c[q]; k++; } } arr[i] = s / k; } } };
+  blur(al); blur(wd);
+  const p1 = R() * 6, p2 = R() * 6;
+  for (let i = 0; i < n; i++){
+    const z = i * SEG;
+    cx[i] = 22 * Math.sin(z / 170 + p1) + 9 * Math.sin(z / 61 + p2);
+    y[i] = i ? y[i-1] - Math.tan(al[i-1]) * SEG : 0;
+  }
+  // scenery
+  const props = new Array(n), netL = new Uint8Array(n), netR = new Uint8Array(n);
+  let forest = true, forestLeft = 0, nl = 0, nr = 0;
+  const pylon0 = Math.floor((500 + R()*300) / SEG), pylon1 = pylon0 + Math.floor(750 / SEG), pySide = R() < 0.5 ? -1 : 1;
+  for (let i = 0; i < n; i++){
+    const P = props[i] = [];
+    if (forestLeft-- <= 0){ forest = R() < 0.78; forestLeft = 25 + R() * 50; }
+    for (const side of [-1, 1]){
+      const cnt = forest ? (R() < 0.55 ? 2 : 1) : (R() < 0.12 ? 1 : 0);
+      for (let k = 0; k < cnt; k++){
+        const d = R();
+        P.push({k:'tree', dx: side * (wd[i] + 3 + d * d * 42), dz: R() * SEG, h: 7 + R() * 11, v: R()});
+      }
+    }
+    // netting runs
+    if (typ[i] === 'track'){ netR[i] = 1; }
+    if (nl > 0){ netL[i] = 1; nl--; } else if (R() < 0.012) nl = 20 + R() * 35;
+    if (nr > 0){ netR[i] = 1; nr--; } else if (R() < 0.012) nr = 20 + R() * 35;
+    if (i > 20 && R() < 0.03) P.push({k:'cannon', dx:(R() < 0.5 ? -1 : 1) * (wd[i] + 1.2), dz:0});
+    if (i > 0 && typ[i] !== typ[i-1] && typ[i] !== 'groomed' && i * SEG < L)
+      P.push({k:'sign', dx:-(wd[i] + 0.6), dz:0, t:typ[i]}, {k:'sign', dx:(wd[i] + 0.6), dz:0, t:typ[i]});
+    if (i >= pylon0 && i <= pylon1 && (i - pylon0) % 14 === 0)
+      P.push({k:'pylon', dx: pySide * (wd[i] + 10), dz:0, next: i + 14 <= pylon1 ? i + 14 : -1, side: pySide});
+  }
+  props[Math.floor(finish / SEG)].push({k:'finish', dx:0, dz:0});
+  C = {secs, L, finish, n, typ, al, wd, cx, y, props, netL, netR, level};
+}
+function at(arr, z){ const f = z / SEG; const i = clamp(Math.floor(f), 0, arr.length - 2); const t = f - i; return arr[i] + (arr[i+1] - arr[i]) * t; }
+function pisteDir(z){ return Math.atan((at(C.cx, z + 4) - at(C.cx, Math.max(0, z - 4))) / (z < 4 ? z + 4 : 8)); }
+function typAt(z){ return C.typ[clamp(Math.floor(z / SEG), 0, C.n - 1)]; }
+
+/* ---------- Other people on the hill ---------- */
+const JACKETS = ['#14453a','#1b1f26','#e9edf0','#e83e8c','#2a6fdb','#f0a51e','#7a3fbf','#18a0a8','#f4f0e6','#3b4a5c'];
+const PANTS = ['#1b1f26','#2b3340','#39414d','#e83e8c','#1d3d6b','#4a3a2a'];
+let skiers = [];
+function populate(level){
+  const R = rng(4242 + level * 977);
+  skiers = [];
+  const spacing = Math.max(9, 20 - level * 2.2);
+  let z = 110;
+  const person = (o) => Object.assign({size:1, kind:'ski', guide:false, passed:false,
+    jacket: JACKETS[Math.floor(R() * JACKETS.length)], pants: PANTS[Math.floor(R() * PANTS.length)],
+    helmet: R() < 0.5 ? '#1b1f26' : JACKETS[Math.floor(R() * JACKETS.length)]}, o);
+  while (z < C.finish - 60){
+    const w = at(C.wd, z) - 1.6;
+    if (R() < 0.24){
+      // ski school: guide in red, 1-4 followers snaking behind on the same line
+      const A = Math.min(w * 0.7, 3 + R() * 3.5), off = (R() * 2 - 1) * Math.max(0, w - A);
+      const base = {A, off, lam: 34 + R() * 18, ph: R() * 6.28, spd: 4 + R() * 1.6};
+      const nf = 1 + Math.floor(R() * 4);
+      skiers.push(person(Object.assign({z, guide:true, jacket:'#d81e28', pants:'#1b1f26', helmet:'#1b1f26', size:1.05}, base)));
+      for (let k = 1; k <= nf; k++)
+        skiers.push(person(Object.assign({z: z - k * 3.1, size: 0.72 + R() * 0.3}, base)));
+      z += 14;
+    } else {
+      const board = R() < 0.25;
+      const A = Math.min(w * 0.8, board ? 4.5 + R() * 5 : 1.8 + R() * 5.5), off = (R() * 2 - 1) * Math.max(0, w - A);
+      skiers.push(person({z, A, off, lam: (board ? 42 : 24) + R() * 30, ph: R() * 6.28, spd: 4.5 + R() * 4.5, kind: board ? 'board' : 'ski', size: 0.92 + R() * 0.16}));
+    }
+    z += spacing * (0.55 + R() * 0.9);
+  }
+}
+function skierRel(s){
+  const w = at(C.wd, s.z) - 1.2, need = Math.abs(s.off) + s.A;
+  const k = need > w ? w / need : 1;
+  return (s.off + s.A * Math.sin(s.z * 6.2832 / s.lam + s.ph)) * k;
+}
+function skierX(s){ return at(C.cx, s.z) + skierRel(s); }
+function skierLean(s){ return Math.cos(s.z * 6.2832 / s.lam + s.ph) * Math.min(1, s.A / 4); }
+
+/* ---------- Player & game state ---------- */
+const P = {x:0, z:0, v:0, th:0, lean:0, brake:0, crashT:0, inv:0};
+let state = 'title', level = 1, lives = 3, score = 0, passed = 0, close = 0, topV = 0, runT = 0, tNow = 0;
+let banner = {t:0, a:'', b:''}, toast = {t:0, s:''}, lastTyp = '', combo = 0, comboT = 0;
+let best = 0; try { best = +localStorage.getItem('pisteRushBest') || 0; } catch(e){}
+const inp = {kl:false, kr:false, ptr:new Map()};
+const held = () => { let l = inp.kl, r = inp.kr; inp.ptr.forEach(s => { if (s < 0) l = true; else r = true; }); return {l, r}; };
+
+function startRun(lv, keepScore){
+  level = lv; build(level); populate(level);
+  P.z = 24; P.x = at(C.cx, P.z); P.v = 5; P.th = 0; P.lean = 0; P.brake = 0; P.crashT = 0; P.inv = 0;
+  if (!keepScore){ score = 0; lives = 3; }
+  passed = 0; close = 0; topV = 0; runT = 0; lastTyp = ''; combo = 0;
+  state = 'play'; ov.classList.add('hide'); initAudio();
+}
+
+function update(dt){
+  runT += dt;
+  // other skiers keep moving
+  for (let i = skiers.length - 1; i >= 0; i--){
+    const s = skiers[i]; s.z += s.spd * dt;
+    if (s.z > C.finish - 10 || s.z < P.z - 25) skiers.splice(i, 1);
+  }
+  if (P.crashT > 0){
+    P.crashT -= dt; P.v = 0; P.brake = 0;
+    if (P.crashT <= 0){
+      if (lives <= 0){ endRun(false); return; }
+      P.inv = 2.5; P.th = 0; P.v = 4;
+      // step sideways out of the pile-up if needed
+    }
+    return;
+  }
+  if (P.inv > 0) P.inv -= dt;
+  const {l, r} = held();
+  const steer = (r ? 1 : 0) - (l ? 1 : 0), plough = l && r;
+  const t = typAt(P.z), S = SURF[t], alpha = at(C.al, P.z);
+  if (t !== lastTyp){
+    if (lastTyp) banner = {t:3, a:S.name, b:S.note};
+    lastTyp = t;
+  }
+  const th0 = P.th;
+  if (plough) P.th -= Math.sign(P.th) * Math.min(Math.abs(P.th), 2.2 * dt);
+  else if (steer) P.th += steer * 1.9 * S.steer * dt;
+  else P.th -= Math.sign(P.th) * Math.min(Math.abs(P.th), 0.9 * dt);
+  P.th = clamp(P.th, -1.25, 1.25);
+  P.lean = lerp(P.lean, plough ? 0 : steer, Math.min(1, dt * 6));
+  const rate = Math.abs(P.th - th0) / dt;
+  // turning scrubs speed; how hard depends on the surface
+  let scrub = S.grip * (0.24 * Math.abs(Math.sin(P.th)) * P.v + 0.07 * rate * P.v);
+  if (plough) scrub += S.grip * (1.6 + 0.12 * P.v);
+  const rel = P.x - at(C.cx, P.z), edge = at(C.wd, P.z);
+  const offp = Math.abs(rel) > edge;
+  let a = G * Math.sin(alpha) * Math.cos(P.th) - S.mu * G * Math.cos(alpha) - 0.007 * P.v * P.v - scrub;
+  if (offp) a -= 1.5 + 0.2 * P.v;
+  P.v = Math.max(offp ? 3 : 1.2, P.v + a * dt);
+  P.brake = lerp(P.brake, scrub, Math.min(1, dt * 8));
+  // the fall line follows the piste, so hands-off you run straight down it
+  const hd = pisteDir(P.z) + P.th;
+  P.z += P.v * Math.cos(hd) * dt;
+  P.x += P.v * Math.sin(hd) * dt;
+  const lim = edge + 2.6, cxz = at(C.cx, P.z);
+  if (P.x - cxz > lim){ P.x = cxz + lim; if (P.th > -0.3) P.th = -0.3; }
+  if (P.x - cxz < -lim){ P.x = cxz - lim; if (P.th < 0.3) P.th = 0.3; }
+  topV = Math.max(topV, P.v);
+  score += P.v * Math.cos(P.th) * dt * 0.5;
+  if (comboT > 0){ comboT -= dt; if (comboT <= 0) combo = 0; }
+  // collisions and close passes
+  for (const s of skiers){
+    const dz = s.z - P.z;
+    if (dz > 30 || dz < -4) continue;
+    const dx = Math.abs(skierX(s) - P.x);
+    if (P.inv <= 0 && Math.abs(dz) < 1.0 && dx < 0.8 * (0.6 + 0.4 * s.size)){ crash(); return; }
+    if (!s.passed && dz < 0){
+      s.passed = true; passed++;
+      if (dx < 2.1 && P.inv <= 0){ close++; combo++; comboT = 4; const pts = 50 * combo; score += pts; toast = {t:1.3, s:'Close pass +' + pts}; }
+      else score += 10;
+    }
+  }
+  if (P.z >= C.finish) endRun(true);
+}
+function crash(){
+  lives--; P.crashT = 1.3; combo = 0; shake = 1; thump();
+  toast = {t:1.3, s: lives > 0 ? 'Collision!' : 'Wipe-out'};
+}
+function endRun(done){
+  state = done ? 'finish' : 'over';
+  let bonus = 0;
+  if (done){ bonus = Math.round(lives * 250 + Math.max(0, 240 - runT) * 6); score += bonus; }
+  score = Math.round(score);
+  const isBest = score > best;
+  if (isBest){ best = score; try { localStorage.setItem('pisteRushBest', String(best)); } catch(e){} }
+  showCard(done ? 'Run <span>complete</span>' : 'Wiped <span>out</span>',
+    done ? '<p>Clean to the lift station. The next run is busier.</p>' : '<p>Three collisions and ski patrol takes your pass.</p>',
+    [['Score', score + (isBest ? ' \u2605' : '')], ['Best', best], ['Time', fmtT(runT)], ['Top speed', Math.round(topV * 3.6) + ' km/h'], ['Overtaken', passed], ['Close passes', close]],
+    done ? 'Next run' : 'Try again');
+}
+const fmtT = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+
+/* ---------- Camera & projection ---------- */
+const cam = {x:0, y:0, z:0, yaw:0, pit:0.2, syw:0, cyw:1, sp:0, cp:1};
+function proj(wx, wy, wz, o){
+  const dx = wx - cam.x, dy = wy - cam.y, dz = wz - cam.z;
+  const X = dx * cam.cyw - dz * cam.syw, Z1 = dx * cam.syw + dz * cam.cyw;
+  let Z = Z1 * cam.cp - dy * cam.sp; const Y = dy * cam.cp + Z1 * cam.sp;
+  o.Z = Z; if (Z < 0.5) Z = 0.5;
+  o.s = F / Z; o.x = CX + X * o.s; o.y = CY - Y * o.s; return o;
+}
+function setCam(dt){
+  const pd = pisteDir(P.z);
+  cam.z = P.z - 2.2; cam.x = P.x - Math.sin(pd + P.th) * 1.2; cam.y = at(C.y, Math.max(0, cam.z)) + 1.7;
+  cam.yaw = lerp(cam.yaw, pd * 0.85 + P.th * 0.3, Math.min(1, dt * 5));
+  cam.pit = lerp(cam.pit, at(C.al, P.z + 14) * 0.9, Math.min(1, dt * 2.5));
+  cam.syw = Math.sin(cam.yaw); cam.cyw = Math.cos(cam.yaw); cam.sp = Math.sin(cam.pit); cam.cp = Math.cos(cam.pit);
+}
+
+/* ---------- Drawing helpers ---------- */
+const rgb = (c, f) => { const t = f || 0; return 'rgb(' + ((c[0] + (FOG[0] - c[0]) * t) | 0) + ',' + ((c[1] + (FOG[1] - c[1]) * t) | 0) + ',' + ((c[2] + (FOG[2] - c[2]) * t) | 0) + ')'; };
+function quad(a, b, c, d, col){ ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(a.x, a.y + 0.6); ctx.lineTo(b.x, b.y + 0.6); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath(); ctx.fill(); }
+function rr(x, y, w, h, r){ ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h); }
+const TREE = [22, 46, 40], TREE2 = [30, 60, 50], SNOWCAP = [222, 231, 238];
+function drawTree(sx, sy, s, h, v, fog){
+  const hh = h * s, wd = h * 0.2 * s;
+  if (hh < 2) return;
+  ctx.fillStyle = rgb(v > 0.5 ? TREE : TREE2, fog);
+  if (hh < 34){ ctx.beginPath(); ctx.moveTo(sx - wd, sy); ctx.lineTo(sx, sy - hh); ctx.lineTo(sx + wd, sy); ctx.fill(); return; }
+  ctx.fillRect(sx - wd * 0.12, sy - hh * 0.14, wd * 0.24, hh * 0.14);
+  for (let k = 0; k < 4; k++){
+    const yb = sy - hh * (0.08 + 0.2 * k), yt = sy - hh * Math.min(1, 0.42 + 0.2 * k), ww = wd * (1 - 0.2 * k);
+    ctx.fillStyle = rgb(v > 0.5 ? TREE : TREE2, fog);
+    ctx.beginPath(); ctx.moveTo(sx - ww, yb); ctx.lineTo(sx, yt); ctx.lineTo(sx + ww, yb); ctx.fill();
+    ctx.fillStyle = rgb(SNOWCAP, fog * 0.6); ctx.globalAlpha = 0.55;
+    ctx.beginPath(); ctx.moveTo(sx - ww * 0.75, yb - (yb - yt) * 0.12); ctx.lineTo(sx - ww * 0.05, yt + (yb - yt) * 0.1); ctx.lineTo(sx + ww * 0.1, yb - (yb - yt) * 0.3); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+function drawPerson(sx, sy, s, p, lean, alpha){
+  const k = s * p.size;
+  ctx.save(); ctx.translate(sx, sy); ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(70,95,130,0.28)'; ctx.beginPath(); ctx.ellipse(0, 0, 0.6 * k, Math.max(1, 0.1 * k), 0, 0, 6.3); ctx.fill();
+  if (k < 5){ ctx.fillStyle = p.jacket; ctx.fillRect(-0.25 * k, -1.7 * k, 0.5 * k, 1.7 * k); ctx.restore(); return; }
+  ctx.rotate(lean * 0.3);
+  ctx.lineCap = 'round';
+  if (p.kind === 'board'){
+    ctx.save(); ctx.rotate(-lean * 0.25); ctx.fillStyle = '#20242b'; rr(-0.72 * k, -0.07 * k, 1.44 * k, 0.11 * k, 0.05 * k); ctx.fill(); ctx.restore();
+    ctx.fillStyle = p.pants; ctx.fillRect(-0.3 * k, -0.8 * k, 0.2 * k, 0.76 * k); ctx.fillRect(0.1 * k, -0.8 * k, 0.2 * k, 0.76 * k);
+  } else {
+    ctx.fillStyle = '#20242b'; ctx.fillRect(-0.23 * k, -0.04 * k, 0.11 * k, 0.1 * k); ctx.fillRect(0.12 * k, -0.04 * k, 0.11 * k, 0.1 * k);
+    ctx.strokeStyle = '#30363f'; ctx.lineWidth = Math.max(1, 0.03 * k);
+    ctx.beginPath(); ctx.moveTo(-0.44 * k, -0.95 * k); ctx.lineTo(-0.55 * k, -0.05 * k); ctx.moveTo(0.44 * k, -0.95 * k); ctx.lineTo(0.55 * k, -0.05 * k); ctx.stroke();
+    ctx.fillStyle = p.pants; ctx.fillRect(-0.24 * k, -0.8 * k, 0.19 * k, 0.78 * k); ctx.fillRect(0.05 * k, -0.8 * k, 0.19 * k, 0.78 * k);
+  }
+  ctx.strokeStyle = p.jacket; ctx.lineWidth = 0.15 * k;
+  ctx.beginPath(); ctx.moveTo(-0.26 * k, -1.3 * k); ctx.lineTo(-0.43 * k, -0.95 * k); ctx.moveTo(0.26 * k, -1.3 * k); ctx.lineTo(0.43 * k, -0.95 * k); ctx.stroke();
+  ctx.fillStyle = p.jacket; rr(-0.28 * k, -1.42 * k, 0.56 * k, 0.7 * k, 0.1 * k); ctx.fill();
+  if (p.guide){ ctx.fillStyle = '#fff'; ctx.fillRect(-0.16 * k, -1.2 * k, 0.32 * k, 0.09 * k); }
+  ctx.fillStyle = p.helmet; ctx.beginPath(); ctx.arc(0, -1.58 * k, 0.16 * k, 0, 6.3); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(-0.16 * k, -1.61 * k, 0.32 * k, 0.045 * k);
+  ctx.restore();
+}
+const SIGN = {ice:['ICE','#7fc4ea'], soft:['SOFT','#e8d6a8'], steep:['STEEP','#e0463c'], track:['NARROW','#f2c230']};
+const _a = {}, _b = {}, _c = {}, _d = {};
+function drawProp(p, i, fog, alpha){
+  const z = i * SEG + p.dz, gx = at(C.cx, z) + p.dx, gy = at(C.y, z);
+  if (p.k === 'finish'){
+    const w = at(C.wd, z); proj(gx - w, gy, z, _a); proj(gx + w, gy, z, _b);
+    if (_a.Z < 1) return; const s = _a.s;
+    ctx.fillStyle = '#39414d'; ctx.fillRect(_a.x - 0.1 * s, _a.y - 5 * s, 0.2 * s, 5 * s); ctx.fillRect(_b.x - 0.1 * _b.s, _b.y - 5 * _b.s, 0.2 * _b.s, 5 * _b.s);
+    ctx.fillStyle = '#d81e28'; ctx.beginPath(); ctx.moveTo(_a.x, _a.y - 5 * s); ctx.lineTo(_b.x, _b.y - 5 * _b.s); ctx.lineTo(_b.x, _b.y - 3.8 * _b.s); ctx.lineTo(_a.x, _a.y - 3.8 * s); ctx.fill();
+    if (s > 4){ ctx.fillStyle = '#fff'; ctx.font = '800 ' + (0.9 * s) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('FINISH', (_a.x + _b.x) / 2, (_a.y + _b.y) / 2 - 4.4 * s); }
+    return;
+  }
+  proj(gx, gy, z, _a); if (_a.Z < 0.8) return;
+  const s = _a.s, sx = _a.x, sy = _a.y;
+  if (sx < -300 || sx > W + 300) { if (p.k !== 'pylon') return; }
+  if (p.k === 'tree') drawTree(sx, sy, s, p.h, p.v, fog);
+  else if (p.k === 'cannon'){
+    ctx.globalAlpha = alpha; ctx.fillStyle = '#f2c230'; rr(sx - 0.3 * s, sy - 2 * s, 0.6 * s, 2 * s, 0.15 * s); ctx.fill();
+    ctx.fillStyle = '#7d8894'; ctx.fillRect(sx - 0.06 * s, sy - 4.5 * s, 0.12 * s, 2.5 * s); ctx.fillRect(sx - 0.5 * s, sy - 4.7 * s, 1 * s, 0.3 * s); ctx.globalAlpha = 1;
+  } else if (p.k === 'sign'){
+    if (s < 3) return; const g = SIGN[p.t];
+    ctx.globalAlpha = alpha; ctx.fillStyle = '#39414d'; ctx.fillRect(sx - 0.05 * s, sy - 2.2 * s, 0.1 * s, 2.2 * s);
+    ctx.fillStyle = g[1]; rr(sx - 1.05 * s, sy - 3 * s, 2.1 * s, 0.9 * s, 0.12 * s); ctx.fill();
+    if (s > 7){ ctx.fillStyle = '#0c1624'; ctx.font = '800 ' + (0.5 * s) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(g[0], sx, sy - 2.52 * s); }
+    ctx.globalAlpha = 1;
+  } else if (p.k === 'pylon'){
+    ctx.globalAlpha = alpha; ctx.fillStyle = rgb([92, 102, 114], fog * 0.7);
+    ctx.fillRect(sx - 0.3 * s, sy - 13 * s, 0.6 * s, 13 * s); ctx.fillRect(sx - 2.6 * s, sy - 13.4 * s, 5.2 * s, 0.5 * s);
+    if (p.next > 0){
+      const z2 = p.next * SEG; proj(at(C.cx, z2) + p.side * (at(C.wd, z2) + 10), at(C.y, z2), z2, _b);
+      ctx.strokeStyle = 'rgba(50,58,68,0.7)'; ctx.lineWidth = Math.max(1, 0.05 * s);
+      for (const o of [-2.3, 2.3]){
+        ctx.beginPath(); ctx.moveTo(sx + o * s, sy - 13.2 * s); ctx.quadraticCurveTo((sx + o * s + _b.x + o * _b.s) / 2, (sy - 13.2 * s + _b.y - 13.2 * _b.s) / 2 + 0.9 * s, _b.x + o * _b.s, _b.y - 13.2 * _b.s); ctx.stroke();
+        // a chair hanging mid-span
+        const mx = (sx + o * s + _b.x + o * _b.s) / 2, my = (sy - 13.2 * s + _b.y - 13.2 * _b.s) / 2 + 0.45 * s, ms = (s + _b.s) / 2;
+        ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx, my + 2.2 * ms); ctx.stroke();
+        ctx.fillStyle = 'rgba(40,46,54,0.85)'; ctx.fillRect(mx - 1.1 * ms, my + 2.2 * ms, 2.2 * ms, 0.7 * ms);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+function drawNet(i, side, alpha){
+  const z0 = Math.max(i * SEG, cam.z + 0.7), z1 = (i + 1) * SEG;
+  const x0 = at(C.cx, z0) + side * (at(C.wd, z0) + 0.9), x1 = at(C.cx, z1) + side * (at(C.wd, z1) + 0.9);
+  const y0 = at(C.y, z0), y1 = at(C.y, z1);
+  proj(x0, y0, z0, _a); proj(x1, y1, z1, _b);
+  if (_a.Z < 0.6) return;
+  ctx.globalAlpha = alpha * 0.82; ctx.fillStyle = '#f26b21';
+  ctx.beginPath(); ctx.moveTo(_a.x, _a.y - 0.15 * _a.s); ctx.lineTo(_b.x, _b.y - 0.15 * _b.s); ctx.lineTo(_b.x, _b.y - 1.3 * _b.s); ctx.lineTo(_a.x, _a.y - 1.3 * _a.s); ctx.fill();
+  ctx.globalAlpha = alpha; ctx.fillStyle = '#b8491a'; ctx.fillRect(_b.x - Math.max(0.5, 0.035 * _b.s), _b.y - 1.45 * _b.s, Math.max(1, 0.07 * _b.s), 1.45 * _b.s);
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- Sky & distance ---------- */
+const CLOUDS = []; { const R = rng(77); for (let i = 0; i < 16; i++) CLOUDS.push({a: R() * 4 - 2, h: 0.05 + R() * 0.55, w: 0.3 + R() * 0.5, d: R()}); }
+function ridge(a, k){ return 0.5 + 0.5 * (Math.sin(a * 3.1 * k + k) * 0.5 + Math.sin(a * 7.3 * k + 2 * k) * 0.3 + Math.sin(a * 17 * k + 1.3) * 0.2); }
+function drawSky(){
+  const hy = CY - F * Math.tan(cam.pit);
+  const g = ctx.createLinearGradient(0, hy - H * 0.9, 0, hy);
+  g.addColorStop(0, '#5f7388'); g.addColorStop(0.55, '#aab7c4'); g.addColorStop(1, '#e3e8ec');
+  ctx.fillStyle = g; ctx.fillRect(-W, -H, W * 3, H * 3);
+  for (const c of CLOUDS){
+    const x = CX + (c.a - cam.yaw) * F * 0.9, y = hy - c.h * F * 0.9, w = c.w * F;
+    if (x < -w || x > W + w) continue;
+    ctx.fillStyle = c.d > 0.5 ? 'rgba(240,243,246,0.5)' : 'rgba(84,98,114,0.35)';
+    ctx.beginPath(); ctx.ellipse(x, y, w, w * 0.16, 0, 0, 6.3); ctx.fill();
+  }
+  const layer = (k, hgt, base, col) => {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-W, H * 2);
+    for (let x = -W * 0.3; x <= W * 1.3 + 20; x += 20){ const a = cam.yaw + (x - CX) / F; ctx.lineTo(x, hy - F * (base + hgt * ridge(a, k))); }
+    ctx.lineTo(W * 2, H * 2); ctx.fill();
+  };
+  layer(1, 0.13, 0.03, '#a9b6c4'); layer(1.7, 0.07, 0.0, '#74879a'); layer(2.6, 0.045, -0.03, '#3f5564');
+}
+
+/* ---------- World render ---------- */
+let rowA = {pl:{}, pr:{}, gl:{}, gr:{}}, rowB = {pl:{}, pr:{}, gl:{}, gr:{}};
+function row(z, o){
+  const cxv = at(C.cx, z), w = at(C.wd, z), yv = at(C.y, z);
+  proj(cxv - w, yv, z, o.pl); proj(cxv + w, yv, z, o.pr); proj(cxv - w - 70, yv + 0.9, z, o.gl); proj(cxv + w + 70, yv + 0.9, z, o.gr);
+  return o;
+}
+let shake = 0;
+const buckets = new Map();
+function render(dt){
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  setCam(dt);
+  ctx.save();
+  if (shake > 0){ shake = Math.max(0, shake - dt * 1.6); ctx.translate((Math.random() - 0.5) * 22 * shake, (Math.random() - 0.5) * 22 * shake); }
+  const roll = -(P.lean * 0.065 + P.th * 0.035);
+  ctx.translate(CX, H * 0.6); ctx.rotate(roll); ctx.translate(-CX, -H * 0.6);
+  drawSky();
+  const i0 = Math.floor((cam.z + 0.7) / SEG), iEnd = Math.min(C.n - 3, i0 + DRAW);
+  // haze fill under the far end so no gaps ever show
+  proj(at(C.cx, (iEnd + 1) * SEG), at(C.y, (iEnd + 1) * SEG), (iEnd + 1) * SEG, _a);
+  const g = ctx.createLinearGradient(0, _a.y, 0, H); g.addColorStop(0, rgb(FOG)); g.addColorStop(1, rgb(OFF));
+  ctx.fillStyle = g; ctx.fillRect(-W, _a.y - 1, W * 3, H * 2);
+  buckets.clear();
+  for (const s of skiers){ const b = Math.floor(s.z / SEG); if (b >= i0 && b <= iEnd){ let a = buckets.get(b); if (!a) buckets.set(b, a = []); a.push(s); } }
+  let far = row((iEnd + 1) * SEG, rowA), near = rowB;
+  for (let i = iEnd; i >= i0; i--){
+    const zn = i === i0 ? cam.z + 0.7 : i * SEG;
+    row(zn, near);
+    const d = zn - cam.z, fog = Math.pow(clamp((d - 50) / 310, 0, 1), 1.15) * 0.92, alpha = clamp((DRAW * SEG - d) / 50, 0, 1);
+    const S = SURF[C.typ[i]], st = (i >> 1) & 1;
+    quad(near.gl, near.gr, far.gr, far.gl, rgb(OFF, fog));
+    let col = S.col;
+    if (C.typ[i] === 'soft') col = (i & 1) ? [240, 235, 224] : S.col;
+    else if (C.typ[i] === 'ice') col = st ? [190, 214, 231] : S.col;
+    else if (st) col = [col[0] - 7, col[1] - 6, col[2] - 4];
+    quad(near.pl, near.pr, far.pr, far.pl, rgb(col, fog));
+    if (C.netL[i]) drawNet(i, -1, alpha);
+    if (C.netR[i]) drawNet(i, 1, alpha);
+    const pr = C.props[i];
+    for (let k = 0; k < pr.length; k++) drawProp(pr[k], i, fog, alpha);
+    const bk = buckets.get(i);
+    if (bk){
+      bk.sort((a, b) => b.z - a.z);
+      for (const s of bk){
+        proj(skierX(s), at(C.y, s.z), s.z, _a);
+        if (_a.Z < 0.9) continue;
+        drawPerson(_a.x, _a.y, _a.s, s, skierLean(s), alpha);
+      }
+    }
+    const t = far; far = near; near = t;
+  }
+  ctx.restore();
+  drawSkis(dt);
+  if (P.crashT > 0){ ctx.fillStyle = 'rgba(216,30,40,' + (0.35 * P.crashT / 1.3) + ')'; ctx.fillRect(0, 0, W, H); }
+  if (state === 'play' || state === 'pause') hud(dt);
+}
+
+/* ---------- Player's skis and snow spray ---------- */
+const spray = [];
+function drawSkis(dt){
+  if (state === 'title') return;
+  const u = Math.min(W, H) / 400, bx = CX + P.lean * 26 * u, tilt = P.th * 0.35;
+  if (state === 'play' && P.brake > 0.8 && P.crashT <= 0){
+    const n = Math.min(6, Math.floor(P.brake * 1.2)), side = P.th > 0 ? -1 : 1;
+    for (let i = 0; i < n; i++) spray.push({x: bx + side * (30 + Math.random() * 50) * u, y: H - 20 * u, vx: side * (120 + Math.random() * 260) * u, vy: -(140 + Math.random() * 260) * u, l: 0.5 + Math.random() * 0.3, r: (3 + Math.random() * 7) * u});
+  }
+  for (let i = spray.length - 1; i >= 0; i--){
+    const p = spray[i]; p.l -= dt; if (p.l <= 0){ spray.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * u * dt;
+    ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.8, p.l * 1.6) + ')'; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.3); ctx.fill();
+  }
+  for (const s of [-1, 1]){
+    ctx.save(); ctx.translate(bx + s * 46 * u, H + 14 * u); ctx.rotate(tilt - s * 0.07);
+    ctx.fillStyle = '#12161c'; rr(-13 * u, -92 * u, 26 * u, 130 * u, 12 * u); ctx.fill();
+    ctx.fillStyle = '#f26b21'; rr(-13 * u, -92 * u, 26 * u, 20 * u, [12 * u, 12 * u, 0, 0]); ctx.fill();
+    ctx.restore();
+  }
+}
+
+/* ---------- HUD ---------- */
+function hud(dt){
+  const u = clamp(Math.min(W, H) / 420, 0.85, 1.35), pad = 10;
+  const t = typAt(P.z), S = SURF[t], alpha = at(C.al, P.z);
+  const down = P.v * Math.cos(P.th), drop = down * Math.sin(alpha);
+  // speed / brake panel
+  const pw = 176 * u, ph = 104 * u;
+  ctx.fillStyle = 'rgba(12,22,36,0.6)'; rr(pad, pad, pw, ph, 14 * u); ctx.fill();
+  ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+  ctx.fillStyle = '#f4f7fa'; ctx.font = '800 ' + (38 * u) + 'px system-ui'; const sp = String(Math.round(down * 3.6)); ctx.fillText(sp, pad + 12 * u, pad + 42 * u);
+  const sw = ctx.measureText(sp).width;
+  ctx.font = '600 ' + (11 * u) + 'px system-ui'; ctx.fillStyle = '#aebbc9';
+  ctx.fillText('km/h downhill', pad + 18 * u + sw, pad + 28 * u);
+  ctx.fillText('dropping ' + drop.toFixed(1) + ' m/s', pad + 18 * u + sw, pad + 42 * u);
+  ctx.fillText('TURN BRAKE', pad + 12 * u, pad + 60 * u);
+  ctx.textAlign = 'right'; ctx.fillText('grip \u00d7' + S.grip.toFixed(2).replace(/0$/, ''), pad + pw - 12 * u, pad + 60 * u); ctx.textAlign = 'left';
+  const bw = pw - 24 * u, bf = clamp(P.brake / 6, 0, 1);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)'; rr(pad + 12 * u, pad + 65 * u, bw, 9 * u, 4 * u); ctx.fill();
+  if (bf > 0.01){ ctx.fillStyle = bf > 0.66 ? '#f26b21' : bf > 0.3 ? '#f2c230' : '#8fd18a'; rr(pad + 12 * u, pad + 65 * u, Math.max(9 * u, bw * bf), 9 * u, 4 * u); ctx.fill(); }
+  ctx.fillStyle = S.bar; ctx.beginPath(); ctx.arc(pad + 17 * u, pad + 89 * u, 5 * u, 0, 6.3); ctx.fill();
+  ctx.fillStyle = '#f4f7fa'; ctx.font = '700 ' + (12 * u) + 'px system-ui';
+  ctx.fillText(S.name + ' \u00b7 ' + Math.round(alpha * 57.3) + '\u00b0', pad + 28 * u, pad + 93 * u);
+  // score & lives (under the buttons)
+  ctx.textAlign = 'right'; const rx = W - pad - 22 * u, ry = pad + 70;
+  ctx.fillStyle = 'rgba(12,22,36,0.6)'; rr(rx - 112 * u, ry - 18 * u, 112 * u, 50 * u, 12 * u); ctx.fill();
+  ctx.fillStyle = '#f4f7fa'; ctx.font = '800 ' + (18 * u) + 'px system-ui'; ctx.fillText(String(Math.round(score)), rx - 10 * u, ry + 2 * u);
+  for (let i = 0; i < 3; i++){ ctx.fillStyle = i < lives ? '#d81e28' : 'rgba(255,255,255,0.2)'; ctx.beginPath(); ctx.arc(rx - 14 * u - i * 15 * u, ry + 18 * u, 5 * u, 0, 6.3); ctx.fill(); }
+  ctx.textAlign = 'left'; ctx.font = '600 ' + (10 * u) + 'px system-ui'; ctx.fillStyle = '#aebbc9'; ctx.fillText('RUN ' + level, rx - 102 * u, ry + 22 * u);
+  // run progress with surface colours
+  const px = W - pad - 10 * u, py0 = ry + 44 * u, py1 = H - 90 * u;
+  if (py1 - py0 > 60){
+    ctx.fillStyle = 'rgba(12,22,36,0.6)'; rr(px - 4 * u, py0 - 4 * u, 14 * u, py1 - py0 + 8 * u, 7 * u); ctx.fill();
+    for (const s of C.secs){
+      const a = py0 + (py1 - py0) * clamp(s.z0 / C.finish, 0, 1), b = py0 + (py1 - py0) * clamp((s.z0 + s.len) / C.finish, 0, 1);
+      ctx.fillStyle = SURF[s.t].bar; ctx.fillRect(px, a, 6 * u, Math.max(1, b - a - 1));
+    }
+    const my = py0 + (py1 - py0) * clamp(P.z / C.finish, 0, 1);
+    ctx.fillStyle = '#0c1624'; ctx.beginPath(); ctx.moveTo(px - 12 * u, my - 7 * u); ctx.lineTo(px + 1 * u, my); ctx.lineTo(px - 12 * u, my + 7 * u); ctx.fill();
+    ctx.fillStyle = '#f26b21'; ctx.beginPath(); ctx.moveTo(px - 10 * u, my - 5 * u); ctx.lineTo(px - 1 * u, my); ctx.lineTo(px - 10 * u, my + 5 * u); ctx.fill();
+  }
+  // surface change banner
+  ctx.textAlign = 'center';
+  if (banner.t > 0){
+    banner.t -= dt; const a = clamp(banner.t, 0, 1);
+    ctx.globalAlpha = a; const bw2 = Math.min(W - 40, 300 * u), by = Math.max(pad + ph + 14, H * 0.2);
+    ctx.fillStyle = 'rgba(12,22,36,0.72)'; rr(CX - bw2 / 2, by, bw2, 52 * u, 14 * u); ctx.fill();
+    ctx.fillStyle = SURF[lastTyp].bar; ctx.font = '800 ' + (20 * u) + 'px system-ui'; ctx.fillText(banner.a.toUpperCase(), CX, by + 23 * u);
+    ctx.fillStyle = '#d5dde6'; ctx.font = '600 ' + (12 * u) + 'px system-ui'; ctx.fillText(banner.b, CX, by + 41 * u);
+    ctx.globalAlpha = 1;
+  }
+  if (toast.t > 0){
+    toast.t -= dt; ctx.globalAlpha = clamp(toast.t * 2, 0, 1);
+    ctx.font = '800 ' + (24 * u) + 'px system-ui'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(12,22,36,0.7)'; ctx.fillStyle = toast.s[0] === 'C' && toast.s[1] === 'l' ? '#f2c230' : '#fff';
+    ctx.strokeText(toast.s, CX, H * 0.52); ctx.fillText(toast.s, CX, H * 0.52); ctx.globalAlpha = 1;
+  }
+  if (P.inv > 0 && P.crashT <= 0 && Math.floor(tNow * 6) % 2){ ctx.font = '700 ' + (13 * u) + 'px system-ui'; ctx.fillStyle = '#fff'; ctx.fillText('Getting going\u2026', CX, H * 0.6); }
+  if (runT < 6 && level === 1){
+    ctx.globalAlpha = clamp(6 - runT, 0, 1) * 0.85; ctx.font = '700 ' + (15 * u) + 'px system-ui'; ctx.fillStyle = '#0c1624';
+    ctx.textAlign = 'left'; ctx.fillText('\u25c0 hold to turn left', 18, H - 150 * u); ctx.textAlign = 'right'; ctx.fillText('hold to turn right \u25b6', W - 40 * u, H - 150 * u); ctx.globalAlpha = 1;
+  }
+  ctx.textAlign = 'left';
+}
+
+/* ---------- Sound (stops whenever the page is hidden) ---------- */
+let AC = null, windG = null, scrG = null, soundOn = true;
+try { soundOn = localStorage.getItem('pisteRushSound') !== '0'; } catch(e){}
+function initAudio(){
+  if (!soundOn) return;
+  try {
+    if (!AC){
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const mk = (type, f, q) => { const s = AC.createBufferSource(); s.buffer = buf; s.loop = true; const fl = AC.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = AC.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(AC.destination); s.start(); return g; };
+      windG = mk('bandpass', 420, 0.6); scrG = mk('highpass', 2600, 0.4);
+    }
+    if (AC.state === 'suspended') AC.resume();
+  } catch(e){ AC = null; }
+}
+function audioTick(){
+  if (!AC || !windG) return;
+  const on = soundOn && state === 'play' && P.crashT <= 0, t = AC.currentTime;
+  windG.gain.setTargetAtTime(on ? Math.min(0.22, P.v / 24 * 0.2) : 0, t, 0.12);
+  scrG.gain.setTargetAtTime(on ? Math.min(0.2, P.brake / 6 * 0.2) : 0, t, 0.06);
+}
+function thump(){
+  if (!AC || !soundOn) return;
+  try { const o = AC.createOscillator(), g = AC.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(140, AC.currentTime); o.frequency.exponentialRampToValueAtTime(40, AC.currentTime + 0.3); g.gain.setValueAtTime(0.5, AC.currentTime); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + 0.35); o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + 0.4); } catch(e){}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden){ if (state === 'play') pause(); if (AC) AC.suspend(); }
+});
+
+/* ---------- Menus ---------- */
+const ov = document.getElementById('ov'), ot = document.getElementById('ot'), ob = document.getElementById('ob'), stats = document.getElementById('stats'), go = document.getElementById('go'), bs = document.getElementById('bs'), bp = document.getElementById('bp');
+function showCard(title, body, st, btn){
+  ot.innerHTML = title; ob.innerHTML = body; go.textContent = btn;
+  stats.innerHTML = (st || []).map(s => '<div><b>' + s[1] + '</b>' + s[0] + '</div>').join('');
+  ov.classList.remove('hide');
+}
+function titleCard(){
+  showCard('Piste <span>Rush</span>',
+    '<p>Ski the piste from top to lift station without hitting anyone.</p><ul>' +
+    '<li><i style="background:#f26b21"></i>Turn left and right. Every turn scrubs speed, shown on the Turn Brake bar. Let go and the skis run back to the fall line.</li>' +
+    '<li><i style="background:#7fc4ea"></i>The snow changes: on ice turns barely slow you, in soft snow they brake hard, steep pitches build speed.</li>' +
+    '<li><i style="background:#d81e28"></i>Everyone is carving their own arcs. A guide in a red jacket leads a snake of up to four close behind.</li>' +
+    '<li><i style="background:#f4f7fa"></i>Hold both sides to snowplough. Three collisions ends the run.</li></ul>' +
+    (best ? '<p class="hint">Best score ' + best + '</p>' : ''), null, 'Start run');
+}
+function pause(){ if (state !== 'play') return; state = 'pause'; showCard('Paused', '<p>Run ' + level + ' \u00b7 ' + Math.round(P.z) + ' m of ' + Math.round(C.finish) + ' m</p>', null, 'Resume'); }
+function goBtn(){
+  if (state === 'pause'){ state = 'play'; ov.classList.add('hide'); initAudio(); }
+  else if (state === 'finish') startRun(level + 1, true);
+  else startRun(1, false);
+}
+go.addEventListener('click', goBtn);
+bp.addEventListener('click', () => { if (state === 'play') pause(); else if (state === 'pause') goBtn(); });
+function soundBtn(){ bs.classList.toggle('off', !soundOn); }
+bs.addEventListener('click', () => { soundOn = !soundOn; try { localStorage.setItem('pisteRushSound', soundOn ? '1' : '0'); } catch(e){} soundBtn(); if (soundOn) initAudio(); else if (AC) AC.suspend(); });
+soundBtn();
+
+/* ---------- Input ---------- */
+addEventListener('keydown', e => {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA'){ inp.kl = true; e.preventDefault(); }
+  else if (e.code === 'ArrowRight' || e.code === 'KeyD'){ inp.kr = true; e.preventDefault(); }
+  else if (e.code === 'KeyP' || e.code === 'Escape'){ if (state === 'play') pause(); else if (state === 'pause') goBtn(); }
+  else if ((e.code === 'Space' || e.code === 'Enter') && state !== 'play'){ e.preventDefault(); goBtn(); }
+});
+addEventListener('keyup', e => { if (e.code === 'ArrowLeft' || e.code === 'KeyA') inp.kl = false; if (e.code === 'ArrowRight' || e.code === 'KeyD') inp.kr = false; });
+const side = e => e.clientX < W / 2 ? -1 : 1;
+cv.addEventListener('pointerdown', e => { inp.ptr.set(e.pointerId, side(e)); try { cv.setPointerCapture(e.pointerId); } catch(_){} e.preventDefault(); });
+cv.addEventListener('pointermove', e => { if (inp.ptr.has(e.pointerId)) inp.ptr.set(e.pointerId, side(e)); });
+const up = e => inp.ptr.delete(e.pointerId);
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('lostpointercapture', up);
+addEventListener('blur', () => { inp.kl = inp.kr = false; inp.ptr.clear(); });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------- Main loop ---------- */
+build(1); populate(1); P.z = 60; P.x = at(C.cx, 60); titleCard();
+let lastT = 0;
+function frame(ms){
+  const dt = Math.min(0.05, (ms - lastT) / 1000 || 0.016); lastT = ms; tNow = ms / 1000;
+  if (state === 'play') update(dt);
+  else if (state === 'title'){
+    // drift down the hill behind the menu
+    P.z += 9 * dt; if (P.z > C.finish - 300){ P.z = 60; populate(1); }
+    P.th = Math.sin(tNow * 0.7) * 0.5; P.lean = Math.cos(tNow * 0.7) * 0.6; P.x = at(C.cx, P.z) + Math.sin(tNow * 0.7 - 1.2) * 5;
+    for (const s of skiers) s.z += s.spd * dt;
+  }
+  render(state === 'pause' ? 0 : dt);
+  audioTick();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
