@@ -209,7 +209,8 @@ function skierX(s){ return at(C.cx, s.z) + skierRel(s); }
 function skierLean(s){ return Math.cos(s.z * 6.2832 / s.lam + s.ph) * Math.min(1, s.A / 4); }
 
 /* ---------- Player & game state ---------- */
-const P = {x:0, z:0, v:0, th:0, lean:0, brake:0, crashT:0, inv:0, tuck:0, tuckOn:false};
+const P = {x:0, z:0, v:0, th:0, lean:0, brake:0, crashT:0, inv:0, tuck:0, tuckOn:false, tuckT:0};
+const TUCK_MAX = 20;
 let runStart = 0;
 let state = 'title', level = 1, lives = 3, score = 0, penalties = 0, passed = 0, close = 0, topV = 0, runT = 0, tNow = 0;
 let banner = {t:0, a:'', b:''}, toast = {t:0, s:''}, lastTyp = '', combo = 0, comboT = 0;
@@ -221,7 +222,7 @@ function startRun(lv, keepScore){
   level = lv; build(level); populate(level);
   P.z = 24; P.x = at(C.cx, P.z); P.v = 5; P.th = 0; P.lean = 0; P.brake = 0; P.crashT = 0; P.inv = 0;
   if (!keepScore) score = 0;
-  lives = 3; runStart = score; P.tuck = 0; P.tuckOn = false;
+  lives = 3; runStart = score; P.tuck = 0; P.tuckOn = false; P.tuckT = 0; trail.length = 0;
   if (tiltOn) enableTilt();
   passed = 0; close = 0; penalties = 0; topV = 0; runT = 0; lastTyp = ''; combo = 0;
   state = 'play'; ov.classList.add('hide'); initAudio();
@@ -254,6 +255,7 @@ function update(dt){
   const th0 = P.th;
   // schuss: crouch for less drag and more speed, at the cost of slower steering
   if (plough) P.tuckOn = false;
+  if (P.tuckOn){ P.tuckT += dt; if (P.tuckT >= TUCK_MAX){ P.tuckOn = false; toast = {t:1.6, s:'Legs burning: standing up'}; } } else P.tuckT = 0;
   P.tuck = lerp(P.tuck, P.tuckOn ? 1 : 0, Math.min(1, dt * 6));
   const tr = 1.9 * S.steer * (1 - 0.4 * P.tuck);
   let leanT = steer;
@@ -419,7 +421,7 @@ function drawPerson(sx, sy, s, p, lean, alpha, fall){
   ctx.rotate(L * 0.27);
   if (p.tuck) ctx.scale(1 + 0.1 * p.tuck, 1 - 0.32 * p.tuck);
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const board = p.kind === 'board';
+  const board = p.kind === 'board', tucked = (p.tuck || 0) > 0.5;
   if (board){
     ctx.save(); ctx.rotate(-L * 0.2); ctx.strokeStyle = '#15181d'; ctx.lineWidth = 0.1 * k;
     ctx.beginPath(); ctx.moveTo(-0.72 * k, 0); ctx.lineTo(0.72 * k, 0.02 * k); ctx.stroke(); ctx.restore();
@@ -428,7 +430,7 @@ function drawPerson(sx, sy, s, p, lean, alpha, fall){
     ctx.strokeStyle = '#15181d'; ctx.lineWidth = 0.075 * k;
     for (const o of [-0.17, 0.17]){ ctx.beginPath(); ctx.moveTo((o + L * 0.04) * k, -0.14 * k); ctx.lineTo((o - L * 0.2) * k, 0.2 * k); ctx.stroke(); }
     // poles: hair-thin, and left off distant figures where they would read as extra legs
-    if (k > 16){
+    if (k > 16 && !tucked){
       ctx.globalAlpha = alpha * clamp((k - 16) / 14, 0, 1) * 0.85;
       ctx.strokeStyle = '#6a727d'; ctx.lineWidth = clamp(0.014 * k, 0.5, 2.5);
       ctx.beginPath(); ctx.moveTo(-0.47 * k, -0.93 * k); ctx.lineTo(-0.7 * k, -0.22 * k); ctx.moveTo(0.47 * k, -0.93 * k); ctx.lineTo(0.7 * k, -0.22 * k); ctx.stroke();
@@ -443,9 +445,17 @@ function drawPerson(sx, sy, s, p, lean, alpha, fall){
   // arms
   ctx.strokeStyle = p.jacket; ctx.lineWidth = 0.15 * k;
   const ax = board ? 0.5 : 0.42, ay = board ? -1.05 : -1.08;
+  if (tucked){
+    // schuss: elbows in, hands forward out of sight, poles clamped under the arms and trailing behind
+    ctx.beginPath(); ctx.moveTo(-0.26 * k, -1.32 * k); ctx.lineTo(-0.33 * k, -1.0 * k); ctx.moveTo(0.26 * k, -1.32 * k); ctx.lineTo(0.33 * k, -1.0 * k); ctx.stroke();
+    ctx.strokeStyle = '#6a727d'; ctx.lineWidth = clamp(0.016 * k, 0.6, 3);
+    ctx.beginPath(); ctx.moveTo(-0.3 * k, -1.12 * k); ctx.lineTo(-0.5 * k, -0.42 * k); ctx.moveTo(0.3 * k, -1.12 * k); ctx.lineTo(0.5 * k, -0.42 * k); ctx.stroke();
+    ctx.fillStyle = '#2a2f37'; ctx.beginPath(); ctx.arc(-0.49 * k, -0.47 * k, 0.045 * k, 0, 6.3); ctx.arc(0.49 * k, -0.47 * k, 0.045 * k, 0, 6.3); ctx.fill();
+  } else {
   ctx.beginPath(); ctx.moveTo(-0.26 * k, -1.32 * k); ctx.lineTo(-ax * k, ay * k); ctx.lineTo((-ax - 0.05) * k, (ay + 0.16) * k);
   ctx.moveTo(0.26 * k, -1.32 * k); ctx.lineTo(ax * k, ay * k); ctx.lineTo((ax + 0.05) * k, (ay + 0.16) * k); ctx.stroke();
   ctx.fillStyle = '#16191e'; ctx.beginPath(); ctx.arc((-ax - 0.05) * k, (ay + 0.17) * k, 0.07 * k, 0, 6.3); ctx.arc((ax + 0.05) * k, (ay + 0.17) * k, 0.07 * k, 0, 6.3); ctx.fill();
+  }
   // torso, shaded on one side under the flat light
   ctx.fillStyle = p.jacket; rr(-0.29 * k, -1.44 * k, 0.58 * k, 0.74 * k, 0.12 * k); ctx.fill();
   ctx.fillStyle = 'rgba(0,0,0,0.16)'; rr(-0.29 * k, -1.44 * k, 0.24 * k, 0.74 * k, [0.12 * k, 0, 0, 0.12 * k]); ctx.fill();
@@ -573,6 +583,38 @@ const TRK = []; { const R = rng(31); for (let i = 0; i < 9; i++) TRK.push({o: R(
 const trkX = (t, z) => at(C.cx, z) + t.o * (at(C.wd, z) - 3.5) + t.A * Math.sin(z * 6.2832 / t.lam + t.ph);
 const ME = {size:1.05, kind:'ski', guide:false, pack:false, jacket:'#14453a', pants:'#1b1f26', helmet:'#15181d', z:0};
 const meS = {x:0, y:0, s:0, on:false};
+// the player's own fresh tracks, laid down in the snow as they go
+const trail = [];
+function layTrail(){
+  const last = trail[trail.length - 1];
+  if (last && (P.z < last.z - 1 || Math.abs(P.z - last.z) > 12)) trail.length = 0;
+  if (P.crashT > 0) return;
+  if (!last || Math.hypot(P.x - last.x, P.z - last.z) >= 0.35){
+    const hd = pisteDir(P.z) + P.th;
+    trail.push({x: P.x, z: P.z, nx: Math.cos(hd), nz: -Math.sin(hd), b: Math.min(1, P.brake / 4)});
+    if (trail.length > 70) trail.shift();
+  }
+}
+function drawTrail(){
+  if (trail.length < 2) return;
+  ctx.fillStyle = 'rgba(118,138,166,0.42)';
+  const L = [], Rr = [];
+  for (const o of [-0.17, 0.17]){
+    L.length = 0; Rr.length = 0;
+    for (let i = 0; i < trail.length; i++){
+      const t = trail[i], hw = 0.04 + 0.05 * t.b, y = at(C.y, t.z);
+      proj(t.x + t.nx * (o - hw), y, t.z + t.nz * (o - hw), _a); if (_a.Z < 0.7) continue;
+      proj(t.x + t.nx * (o + hw), y, t.z + t.nz * (o + hw), _b); if (_b.Z < 0.7) continue;
+      L.push(_a.x, _a.y); Rr.push(_b.x, _b.y);
+    }
+    if (L.length < 4) continue;
+    // one ribbon per ski, wider where the turn was skidded
+    ctx.beginPath(); ctx.moveTo(L[0], L[1]);
+    for (let i = 2; i < L.length; i += 2) ctx.lineTo(L[i], L[i + 1]);
+    for (let i = Rr.length - 2; i >= 0; i -= 2) ctx.lineTo(Rr[i], Rr[i + 1]);
+    ctx.closePath(); ctx.fill();
+  }
+}
 let shake = 0;
 const buckets = new Map();
 function render(dt){
@@ -591,6 +633,7 @@ function render(dt){
   const put = s => { const b = Math.floor(s.z / SEG); if (b >= i0 && b <= iEnd){ let a = buckets.get(b); if (!a) buckets.set(b, a = []); a.push(s); } };
   for (const s of skiers) put(s);
   meS.on = false;
+  if (dt > 0) layTrail();
   if (view === 'chase'){ ME.z = P.z; ME.tuck = P.tuck; put(ME); }
   let far = row((iEnd + 1) * SEG, rowA), near = rowB;
   for (let i = iEnd; i >= i0; i--){
@@ -641,6 +684,7 @@ function render(dt){
     }
     const t = far; far = near; near = t;
   }
+  if (view === 'chase' && meS.on && !(P.crashT > 0)){ drawTrail(); if (!(P.inv > 0 && Math.floor(tNow * 10) % 2)) drawPerson(meS.x, meS.y, meS.s, ME, P.th * 1.05 + P.lean * 0.25, 1, false); }
   drawSpray(dt);
   ctx.restore();
   // soft lens vignette
@@ -694,7 +738,7 @@ function hud(dt){
   ctx.fillStyle = '#f4f7fa'; ctx.font = '800 ' + (38 * u) + 'px system-ui'; const sp = String(Math.round(down * 3.6)); ctx.fillText(sp, pad + 12 * u, pad + 42 * u);
   const sw = ctx.measureText(sp).width;
   ctx.font = '600 ' + (11 * u) + 'px system-ui'; ctx.fillStyle = '#aebbc9';
-  if (P.tuckOn){ ctx.fillStyle = '#f2a15f'; ctx.fillText('km/h \u00b7 SCHUSS', pad + 18 * u + sw, pad + 28 * u); ctx.fillStyle = '#aebbc9'; }
+  if (P.tuckOn){ ctx.fillStyle = '#f2a15f'; ctx.fillText('SCHUSS \u00b7 ' + Math.ceil(TUCK_MAX - P.tuckT) + 's left', pad + 18 * u + sw, pad + 28 * u); ctx.fillStyle = '#aebbc9'; }
   else ctx.fillText('km/h downhill', pad + 18 * u + sw, pad + 28 * u);
   ctx.fillText('dropping ' + drop.toFixed(1) + ' m/s', pad + 18 * u + sw, pad + 42 * u);
   ctx.fillText('TURN BRAKE', pad + 12 * u, pad + 60 * u);
@@ -790,7 +834,7 @@ function titleCard(){
     '<li><i style="background:#f26b21"></i>Turn left and right. Every turn scrubs speed, shown on the Turn Brake bar. Let go and the skis run back to the fall line.</li>' +
     '<li><i style="background:#7fc4ea"></i>The snow changes: on ice turns barely slow you, in soft snow they brake hard, steep pitches build speed.</li>' +
     '<li><i style="background:#d81e28"></i>Everyone is carving their own arcs. A guide in a red jacket leads a snake of up to four close behind. Hitting the instructor costs 500 points and a trainee 300, on top of the life.</li>' +
-    '<li><i style="background:#f4f7fa"></i>Swipe down to schuss: a tuck that is faster but steers slower. Swipe up to stand. Hold both sides to snowplough. Three collisions ends the run.</li></ul>' +
+    '<li><i style="background:#f4f7fa"></i>Swipe down to schuss: a tuck that is faster but steers slower, for up to 20 seconds. Swipe up to stand. Hold both sides to snowplough. Three collisions ends the run.</li></ul>' +
     (best ? '<p class="hint">Best score ' + best + '</p>' : ''), null, 'Start run');
   optLabel(); opt.classList.remove('hide'); showBoard(1, null);
 }
@@ -842,8 +886,22 @@ async function enableTilt(){
     window.addEventListener('deviceorientation', onTilt); return true;
   } catch(e){ return false; }
 }
+const canTilt = typeof DeviceOrientationEvent !== 'undefined' && (navigator.maxTouchPoints || 0) > 0;
+let tiltAsked = false; try { tiltAsked = localStorage.getItem('pisteRushTiltAsked') === '1'; } catch(e){}
+function askTilt(){
+  state = 'ask';
+  showCard('Piste <span>Rush</span>', '<p>How would you like to steer?</p><p class="hint">Tilt: lean the phone left and right like a steering wheel. Touch: hold the left or right side of the screen. You can change this later on the title screen.</p>', null, 'Tilt the phone');
+  opt.textContent = 'Touch the screen'; opt.classList.remove('hide');
+}
+async function answerTilt(wantTilt){
+  tiltOn = wantTilt ? await enableTilt() : false; tiltAsked = true;
+  try { localStorage.setItem('pisteRushTilt', tiltOn ? '1' : '0'); localStorage.setItem('pisteRushTiltAsked', '1'); } catch(e){}
+  state = 'title'; titleCard();
+  if (wantTilt && !tiltOn) optLabel('Tilt is not available here, so steering is by touch');
+}
 function optLabel(msg){ opt.textContent = msg || ('Steering: ' + (tiltOn ? 'tilt the phone' : 'touch or keys') + ' (tap to change)'); }
 opt.addEventListener('click', async () => {
+  if (state === 'ask'){ answerTilt(false); return; }
   if (tiltOn){ tiltOn = false; optLabel(); }
   else if (await enableTilt()){ tiltOn = true; optLabel(); }
   else { optLabel('Tilt is not available here (motion access refused or no sensor)'); return; }
@@ -851,6 +909,7 @@ opt.addEventListener('click', async () => {
 });
 function pause(){ if (state !== 'play') return; state = 'pause'; showCard('Paused', '<p>Run ' + level + ' \u00b7 ' + Math.round(P.z) + ' m of ' + Math.round(C.finish) + ' m</p>', null, 'Resume'); }
 function goBtn(){
+  if (state === 'ask'){ answerTilt(true); return; }
   if (state === 'pause'){ state = 'play'; ov.classList.add('hide'); initAudio(); }
   else if (state === 'finish') startRun(level + 1, true);
   else startRun(1, false);
@@ -890,12 +949,12 @@ addEventListener('blur', () => { inp.kl = inp.kr = false; inp.ptr.clear(); });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ---------- Main loop ---------- */
-buildTrees(); buildSky(); build(1); populate(1); P.z = 60; P.x = at(C.cx, 60); titleCard();
+buildTrees(); buildSky(); build(1); populate(1); P.z = 60; P.x = at(C.cx, 60); if (canTilt && !tiltAsked) askTilt(); else titleCard();
 let lastT = 0;
 function frame(ms){
   const dt = Math.min(0.05, (ms - lastT) / 1000 || 0.016); lastT = ms; tNow = ms / 1000;
   if (state === 'play') update(dt);
-  else if (state === 'title'){
+  else if (state === 'title' || state === 'ask'){
     // drift down the hill behind the menu
     P.z += 9 * dt; if (P.z > C.finish - 300){ P.z = 60; populate(1); }
     P.th = Math.sin(tNow * 0.7) * 0.5; P.lean = Math.cos(tNow * 0.7) * 0.6; P.x = at(C.cx, P.z) + Math.sin(tNow * 0.7 - 1.2) * 5;
