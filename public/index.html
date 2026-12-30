@@ -18,7 +18,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#aab6c2;font-family:sy
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #btns{position:fixed;top:calc(10px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));display:flex;gap:8px;z-index:3}
-#btns button{width:42px;height:42px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:rgba(12,22,36,.55);color:var(--snow);font:700 16px system-ui;cursor:pointer}
+#btns button{min-width:42px;padding:0 10px;height:42px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:rgba(12,22,36,.55);color:var(--snow);font:700 16px system-ui;cursor:pointer}
 #btns button.off{opacity:.45;text-decoration:line-through}
 #ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));background:rgba(12,22,36,.35);z-index:2}
 #ov.hide{display:none}
@@ -39,7 +39,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="btns"><button id="bs" aria-label="Sound on or off">&#9834;</button><button id="bp" aria-label="Pause">II</button></div>
+<div id="btns"><button id="bv" aria-label="Switch between third-person and first-person view">View</button><button id="bs" aria-label="Sound on or off">&#9834;</button><button id="bp" aria-label="Pause">II</button></div>
 <div id="ov"><div class="card">
   <h1 id="ot">Piste <span>Rush</span></h1>
   <div id="ob"></div>
@@ -59,7 +59,7 @@ function resize(){
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
-  F = Math.max(W, H * 0.75) * 0.62; CX = W / 2; CY = H * 0.40;
+  F = Math.max(W, H * 0.75) * 0.62; CX = W / 2; CY = H * (W < H ? 0.5 : 0.37);
 }
 addEventListener('resize', resize); resize();
 
@@ -76,7 +76,7 @@ const SURF = {
   soft:   {name:'Soft snow',grip:1.7,  steer:0.9,  mu:0.085, note:'turns brake hard',          col:[251,247,238], bar:'#e8d6a8'},
   track:  {name:'Cat track',grip:1.0,  steer:1.0,  mu:0.04,  note:'narrow, nowhere to hide',   col:[240,244,248], bar:'#9aa7b5'}
 };
-const FOG = [208, 217, 226], OFF = [226, 233, 241];
+const FOG = [203, 212, 221], OFF = [221, 228, 236], BERM = [211, 220, 231];
 
 /* ---------- Course ---------- */
 let C = null;
@@ -127,12 +127,12 @@ function build(level){
   const pylon0 = Math.floor((500 + R()*300) / SEG), pylon1 = pylon0 + Math.floor(750 / SEG), pySide = R() < 0.5 ? -1 : 1;
   for (let i = 0; i < n; i++){
     const P = props[i] = [];
-    if (forestLeft-- <= 0){ forest = R() < 0.78; forestLeft = 25 + R() * 50; }
+    if (forestLeft-- <= 0){ forest = R() < 0.88; forestLeft = 25 + R() * 50; }
     for (const side of [-1, 1]){
-      const cnt = forest ? (R() < 0.55 ? 2 : 1) : (R() < 0.12 ? 1 : 0);
+      const cnt = forest ? (R() < 0.6 ? 3 : 2) : (R() < 0.15 ? 1 : 0);
       for (let k = 0; k < cnt; k++){
-        const d = R();
-        P.push({k:'tree', dx: side * (wd[i] + 3 + d * d * 42), dz: R() * SEG, h: 7 + R() * 11, v: R()});
+        const d = k === 0 ? R() * 0.1 : R();
+        P.push({k:'tree', dx: side * (wd[i] + 3.5 + d * 40), dz: R() * SEG, h: 13 + R() * 13, v: Math.floor(R() * 5)});
       }
     }
     // netting runs
@@ -144,6 +144,7 @@ function build(level){
       P.push({k:'sign', dx:-(wd[i] + 0.6), dz:0, t:typ[i]}, {k:'sign', dx:(wd[i] + 0.6), dz:0, t:typ[i]});
     if (i >= pylon0 && i <= pylon1 && (i - pylon0) % 14 === 0)
       P.push({k:'pylon', dx: pySide * (wd[i] + 10), dz:0, next: i + 14 <= pylon1 ? i + 14 : -1, side: pySide});
+    P.sort((a, b) => Math.abs(b.dx) - Math.abs(a.dx));
   }
   props[Math.floor(finish / SEG)].push({k:'finish', dx:0, dz:0});
   C = {secs, L, finish, n, typ, al, wd, cx, y, props, netL, netR, level};
@@ -161,7 +162,7 @@ function populate(level){
   skiers = [];
   const spacing = Math.max(9, 20 - level * 2.2);
   let z = 110;
-  const person = (o) => Object.assign({size:1, kind:'ski', guide:false, passed:false,
+  const person = (o) => Object.assign({size:1, kind:'ski', guide:false, passed:false, pack: R() < 0.25,
     jacket: JACKETS[Math.floor(R() * JACKETS.length)], pants: PANTS[Math.floor(R() * PANTS.length)],
     helmet: R() < 0.5 ? '#1b1f26' : JACKETS[Math.floor(R() * JACKETS.length)]}, o);
   while (z < C.finish - 60){
@@ -290,6 +291,7 @@ function endRun(done){
 const fmtT = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 
 /* ---------- Camera & projection ---------- */
+let view = 'chase'; try { view = localStorage.getItem('pisteRushView') === 'pov' ? 'pov' : 'chase'; } catch(e){}
 const cam = {x:0, y:0, z:0, yaw:0, pit:0.2, syw:0, cyw:1, sp:0, cp:1};
 function proj(wx, wy, wz, o){
   const dx = wx - cam.x, dy = wy - cam.y, dz = wz - cam.z;
@@ -300,9 +302,19 @@ function proj(wx, wy, wz, o){
 }
 function setCam(dt){
   const pd = pisteDir(P.z);
-  cam.z = P.z - 2.2; cam.x = P.x - Math.sin(pd + P.th) * 1.2; cam.y = at(C.y, Math.max(0, cam.z)) + 1.7;
-  cam.yaw = lerp(cam.yaw, pd * 0.85 + P.th * 0.3, Math.min(1, dt * 5));
-  cam.pit = lerp(cam.pit, at(C.al, P.z + 14) * 0.9, Math.min(1, dt * 2.5));
+  if (view === 'chase'){
+    // behind and above the skier
+    const tx = P.x - Math.sin(pd + P.th * 0.25) * 7.5;
+    cam.z = P.z - 7.5;
+    cam.x = Math.abs(cam.x - tx) > 12 ? tx : lerp(cam.x, tx, Math.min(1, dt * 5));
+    cam.y = at(C.y, Math.max(0, cam.z)) + 3.0;
+    cam.yaw = lerp(cam.yaw, pd * 0.85 + P.th * 0.18, Math.min(1, dt * 4));
+    cam.pit = lerp(cam.pit, at(C.al, P.z + 10) * 0.55 + 0.05, Math.min(1, dt * 2.5));
+  } else {
+    cam.z = P.z - 2.2; cam.x = P.x - Math.sin(pd + P.th) * 1.2; cam.y = at(C.y, Math.max(0, cam.z)) + 1.7;
+    cam.yaw = lerp(cam.yaw, pd * 0.85 + P.th * 0.3, Math.min(1, dt * 5));
+    cam.pit = lerp(cam.pit, at(C.al, P.z + 14) * 0.62, Math.min(1, dt * 2.5));
+  }
   cam.syw = Math.sin(cam.yaw); cam.cyw = Math.cos(cam.yaw); cam.sp = Math.sin(cam.pit); cam.cp = Math.cos(cam.pit);
 }
 
@@ -310,44 +322,100 @@ function setCam(dt){
 const rgb = (c, f) => { const t = f || 0; return 'rgb(' + ((c[0] + (FOG[0] - c[0]) * t) | 0) + ',' + ((c[1] + (FOG[1] - c[1]) * t) | 0) + ',' + ((c[2] + (FOG[2] - c[2]) * t) | 0) + ')'; };
 function quad(a, b, c, d, col){ ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(a.x, a.y + 0.6); ctx.lineTo(b.x, b.y + 0.6); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath(); ctx.fill(); }
 function rr(x, y, w, h, r){ ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h); }
-const TREE = [22, 46, 40], TREE2 = [30, 60, 50], SNOWCAP = [222, 231, 238];
-function drawTree(sx, sy, s, h, v, fog){
-  const hh = h * s, wd = h * 0.2 * s;
-  if (hh < 2) return;
-  ctx.fillStyle = rgb(v > 0.5 ? TREE : TREE2, fog);
-  if (hh < 34){ ctx.beginPath(); ctx.moveTo(sx - wd, sy); ctx.lineTo(sx, sy - hh); ctx.lineTo(sx + wd, sy); ctx.fill(); return; }
-  ctx.fillRect(sx - wd * 0.12, sy - hh * 0.14, wd * 0.24, hh * 0.14);
-  for (let k = 0; k < 4; k++){
-    const yb = sy - hh * (0.08 + 0.2 * k), yt = sy - hh * Math.min(1, 0.42 + 0.2 * k), ww = wd * (1 - 0.2 * k);
-    ctx.fillStyle = rgb(v > 0.5 ? TREE : TREE2, fog);
-    ctx.beginPath(); ctx.moveTo(sx - ww, yb); ctx.lineTo(sx, yt); ctx.lineTo(sx + ww, yb); ctx.fill();
-    ctx.fillStyle = rgb(SNOWCAP, fog * 0.6); ctx.globalAlpha = 0.55;
-    ctx.beginPath(); ctx.moveTo(sx - ww * 0.75, yb - (yb - yt) * 0.12); ctx.lineTo(sx - ww * 0.05, yt + (yb - yt) * 0.1); ctx.lineTo(sx + ww * 0.1, yb - (yb - yt) * 0.3); ctx.fill();
-    ctx.globalAlpha = 1;
+function mkCanvas(w, h){ const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+/* Snow-laden spruces, painted once and reused as sprites (4 haze levels each) */
+const TREES = [], TW = 150, TH = 420;
+function buildTrees(){
+  const R = rng(555);
+  for (let v = 0; v < 5; v++){
+    const base = mkCanvas(TW, TH), g = base.getContext('2d'), cx = TW / 2;
+    const tiers = 17 + Math.floor(R() * 6), snowy = 0.45 + R() * 0.5, slim = 0.72 + R() * 0.28;
+    g.fillStyle = '#231b15'; g.fillRect(cx - 4, TH * 0.86, 8, TH * 0.14);
+    for (let t = 0; t < tiers; t++){
+      const f = t / (tiers - 1), yb = TH * (0.95 - 0.88 * f), th = TH * 0.17 * (1 - f * 0.6);
+      const half = TW * 0.48 * slim * Math.pow(1 - f, 0.85) + 3, lop = (R() - 0.5) * half * 0.25;
+      const d = 8 + R() * 12;
+      g.fillStyle = 'rgb(' + (d | 0) + ',' + ((d * 1.9 + 10) | 0) + ',' + ((d * 1.5 + 10) | 0) + ')';
+      g.beginPath(); g.moveTo(cx, yb - th);
+      g.lineTo(cx + half + lop, yb + th * 0.08);
+      const n = 6;
+      for (let k = 1; k < n; k++){ const u = k / n; g.lineTo(cx + (half + lop) - u * (2 * half), yb - (k % 2 ? th * (0.18 + R() * 0.2) : -th * 0.05 * R())); }
+      g.lineTo(cx - half + lop, yb + th * 0.08); g.closePath(); g.fill();
+      // snow lying on the boughs
+      for (const sd of [-1, 1]){
+        if (R() > snowy) continue;
+        const tipx = cx + sd * (half) + lop, tipy = yb + th * 0.06, a0 = 0.4 + R() * 0.25, thick = th * (0.06 + R() * 0.07);
+        g.fillStyle = 'rgba(' + (sd < 0 ? '232,238,244' : '205,216,228') + ',' + (0.55 + R() * 0.25) + ')';
+        g.beginPath();
+        g.moveTo(lerp(cx, tipx, a0), lerp(yb - th, tipy, a0));
+        g.lineTo(tipx, tipy);
+        g.lineTo(lerp(cx, tipx, 0.8), lerp(yb - th, tipy, 0.8) + thick);
+        g.lineTo(lerp(cx, tipx, a0 + 0.15), lerp(yb - th, tipy, a0 + 0.15) + thick * 0.8);
+        g.closePath(); g.fill();
+      }
+    }
+    const set = [];
+    for (const L of [0, 0.3, 0.55, 0.8]){
+      const c = mkCanvas(TW, TH), q = c.getContext('2d'); q.drawImage(base, 0, 0);
+      if (L){ q.globalCompositeOperation = 'source-atop'; q.fillStyle = 'rgba(' + FOG[0] + ',' + FOG[1] + ',' + FOG[2] + ',' + L + ')'; q.fillRect(0, 0, TW, TH); }
+      set.push(c);
+    }
+    TREES.push(set);
   }
 }
-function drawPerson(sx, sy, s, p, lean, alpha){
-  const k = s * p.size;
+function drawTree(sx, sy, s, h, v, fog){
+  const hh = h * s; if (hh < 2) return;
+  const wd = hh * TW / TH;
+  if (hh < 9){ ctx.fillStyle = rgb([16, 34, 30], fog); ctx.fillRect(sx - wd * 0.3, sy - hh, wd * 0.6, hh); return; }
+  ctx.drawImage(TREES[v][fog < 0.15 ? 0 : fog < 0.42 ? 1 : fog < 0.68 ? 2 : 3], sx - wd / 2, sy - hh * 0.985, wd, hh);
+}
+
+function drawPerson(sx, sy, s, p, lean, alpha, fall){
+  const k = s * p.size, L = clamp(lean, -1.3, 1.3), sg = L < 0 ? -1 : 1;
   ctx.save(); ctx.translate(sx, sy); ctx.globalAlpha = alpha;
-  ctx.fillStyle = 'rgba(70,95,130,0.28)'; ctx.beginPath(); ctx.ellipse(0, 0, 0.6 * k, Math.max(1, 0.1 * k), 0, 0, 6.3); ctx.fill();
+  ctx.fillStyle = 'rgba(55,75,105,0.22)'; ctx.beginPath(); ctx.ellipse(0.08 * k, 0.03 * k, 0.62 * k, Math.max(1, 0.09 * k), 0, 0, 6.3); ctx.fill();
   if (k < 5){ ctx.fillStyle = p.jacket; ctx.fillRect(-0.25 * k, -1.7 * k, 0.5 * k, 1.7 * k); ctx.restore(); return; }
-  ctx.rotate(lean * 0.3);
-  ctx.lineCap = 'round';
-  if (p.kind === 'board'){
-    ctx.save(); ctx.rotate(-lean * 0.25); ctx.fillStyle = '#20242b'; rr(-0.72 * k, -0.07 * k, 1.44 * k, 0.11 * k, 0.05 * k); ctx.fill(); ctx.restore();
-    ctx.fillStyle = p.pants; ctx.fillRect(-0.3 * k, -0.8 * k, 0.2 * k, 0.76 * k); ctx.fillRect(0.1 * k, -0.8 * k, 0.2 * k, 0.76 * k);
-  } else {
-    ctx.fillStyle = '#20242b'; ctx.fillRect(-0.23 * k, -0.04 * k, 0.11 * k, 0.1 * k); ctx.fillRect(0.12 * k, -0.04 * k, 0.11 * k, 0.1 * k);
-    ctx.strokeStyle = '#30363f'; ctx.lineWidth = Math.max(1, 0.03 * k);
-    ctx.beginPath(); ctx.moveTo(-0.44 * k, -0.95 * k); ctx.lineTo(-0.55 * k, -0.05 * k); ctx.moveTo(0.44 * k, -0.95 * k); ctx.lineTo(0.55 * k, -0.05 * k); ctx.stroke();
-    ctx.fillStyle = p.pants; ctx.fillRect(-0.24 * k, -0.8 * k, 0.19 * k, 0.78 * k); ctx.fillRect(0.05 * k, -0.8 * k, 0.19 * k, 0.78 * k);
+  // snow thrown off the edges in a hard turn
+  if (Math.abs(L) > 0.55 && !fall){
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    for (let i = 0; i < 4; i++){ ctx.beginPath(); ctx.arc(-sg * (0.35 + i * 0.17) * k, (-0.04 - i * 0.07) * k, (0.16 - i * 0.025) * k, 0, 6.3); ctx.fill(); }
   }
+  if (fall){ ctx.translate(0, -0.25 * k); ctx.rotate(1.4); }
+  ctx.rotate(L * 0.27);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const board = p.kind === 'board';
+  if (board){
+    ctx.save(); ctx.rotate(-L * 0.2); ctx.strokeStyle = '#15181d'; ctx.lineWidth = 0.1 * k;
+    ctx.beginPath(); ctx.moveTo(-0.72 * k, 0); ctx.lineTo(0.72 * k, 0.02 * k); ctx.stroke(); ctx.restore();
+  } else {
+    // ski tails trail toward the camera and swing with the turn
+    ctx.strokeStyle = '#15181d'; ctx.lineWidth = 0.075 * k;
+    for (const o of [-0.17, 0.17]){ ctx.beginPath(); ctx.moveTo((o + L * 0.04) * k, -0.14 * k); ctx.lineTo((o - L * 0.2) * k, 0.2 * k); ctx.stroke(); }
+    ctx.strokeStyle = '#444b55'; ctx.lineWidth = Math.max(1, 0.025 * k);
+    ctx.beginPath(); ctx.moveTo(-0.47 * k, -0.93 * k); ctx.lineTo(-0.64 * k, -0.05 * k); ctx.moveTo(0.47 * k, -0.93 * k); ctx.lineTo(0.64 * k, -0.05 * k); ctx.stroke();
+  }
+  // legs with bent knees, boots
+  const st = board ? 0.26 : 0.16;
+  ctx.strokeStyle = p.pants; ctx.lineWidth = 0.2 * k;
+  for (const o of [-1, 1]){ ctx.beginPath(); ctx.moveTo(o * 0.12 * k, -0.84 * k); ctx.lineTo(o * (st + 0.03) * k, -0.47 * k); ctx.lineTo(o * st * k, -0.12 * k); ctx.stroke(); }
+  ctx.fillStyle = '#20242a'; ctx.fillRect((-st - 0.11) * k, -0.2 * k, 0.22 * k, 0.18 * k); ctx.fillRect((st - 0.11) * k, -0.2 * k, 0.22 * k, 0.18 * k);
+  // arms
   ctx.strokeStyle = p.jacket; ctx.lineWidth = 0.15 * k;
-  ctx.beginPath(); ctx.moveTo(-0.26 * k, -1.3 * k); ctx.lineTo(-0.43 * k, -0.95 * k); ctx.moveTo(0.26 * k, -1.3 * k); ctx.lineTo(0.43 * k, -0.95 * k); ctx.stroke();
-  ctx.fillStyle = p.jacket; rr(-0.28 * k, -1.42 * k, 0.56 * k, 0.7 * k, 0.1 * k); ctx.fill();
-  if (p.guide){ ctx.fillStyle = '#fff'; ctx.fillRect(-0.16 * k, -1.2 * k, 0.32 * k, 0.09 * k); }
-  ctx.fillStyle = p.helmet; ctx.beginPath(); ctx.arc(0, -1.58 * k, 0.16 * k, 0, 6.3); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(-0.16 * k, -1.61 * k, 0.32 * k, 0.045 * k);
+  const ax = board ? 0.5 : 0.42, ay = board ? -1.05 : -1.08;
+  ctx.beginPath(); ctx.moveTo(-0.26 * k, -1.32 * k); ctx.lineTo(-ax * k, ay * k); ctx.lineTo((-ax - 0.05) * k, (ay + 0.16) * k);
+  ctx.moveTo(0.26 * k, -1.32 * k); ctx.lineTo(ax * k, ay * k); ctx.lineTo((ax + 0.05) * k, (ay + 0.16) * k); ctx.stroke();
+  ctx.fillStyle = '#16191e'; ctx.beginPath(); ctx.arc((-ax - 0.05) * k, (ay + 0.17) * k, 0.07 * k, 0, 6.3); ctx.arc((ax + 0.05) * k, (ay + 0.17) * k, 0.07 * k, 0, 6.3); ctx.fill();
+  // torso, shaded on one side under the flat light
+  ctx.fillStyle = p.jacket; rr(-0.29 * k, -1.44 * k, 0.58 * k, 0.74 * k, 0.12 * k); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.16)'; rr(-0.29 * k, -1.44 * k, 0.24 * k, 0.74 * k, [0.12 * k, 0, 0, 0.12 * k]); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.14)'; ctx.fillRect(-0.29 * k, -0.84 * k, 0.58 * k, 0.14 * k);
+  if (p.pack){ ctx.fillStyle = '#23272e'; rr(-0.17 * k, -1.36 * k, 0.34 * k, 0.42 * k, 0.07 * k); ctx.fill(); }
+  if (p.guide){ ctx.fillStyle = '#fff'; ctx.fillRect(-0.17 * k, -1.24 * k, 0.34 * k, 0.1 * k); }
+  // head
+  ctx.fillStyle = p.helmet; ctx.beginPath(); ctx.arc(0, -1.6 * k, 0.165 * k, 0, 6.3); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fillRect(-0.165 * k, -1.63 * k, 0.33 * k, 0.045 * k);
+  ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.beginPath(); ctx.arc(0.05 * k, -1.67 * k, 0.07 * k, 0, 6.3); ctx.fill();
   ctx.restore();
 }
 const SIGN = {ice:['ICE','#7fc4ea'], soft:['SOFT','#e8d6a8'], steep:['STEEP','#e0463c'], track:['NARROW','#f2c230']};
@@ -364,11 +432,16 @@ function drawProp(p, i, fog, alpha){
   }
   proj(gx, gy, z, _a); if (_a.Z < 0.8) return;
   const s = _a.s, sx = _a.x, sy = _a.y;
-  if (sx < -300 || sx > W + 300) { if (p.k !== 'pylon') return; }
+  const m = p.k === 'tree' ? p.h * s * 0.2 + 20 : 300;
+  if ((sx < -m || sx > W + m) && p.k !== 'pylon') return;
   if (p.k === 'tree') drawTree(sx, sy, s, p.h, p.v, fog);
   else if (p.k === 'cannon'){
-    ctx.globalAlpha = alpha; ctx.fillStyle = '#f2c230'; rr(sx - 0.3 * s, sy - 2 * s, 0.6 * s, 2 * s, 0.15 * s); ctx.fill();
-    ctx.fillStyle = '#7d8894'; ctx.fillRect(sx - 0.06 * s, sy - 4.5 * s, 0.12 * s, 2.5 * s); ctx.fillRect(sx - 0.5 * s, sy - 4.7 * s, 1 * s, 0.3 * s); ctx.globalAlpha = 1;
+    // padded snow lance
+    const sd = p.dx < 0 ? 1 : -1;
+    ctx.globalAlpha = alpha; ctx.strokeStyle = rgb([150, 158, 168], fog * 0.6); ctx.lineWidth = Math.max(1, 0.09 * s); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(sx, sy - 1.6 * s); ctx.lineTo(sx + sd * 2.6 * s, sy - 9 * s); ctx.stroke();
+    ctx.fillStyle = rgb([236, 190, 40], fog * 0.6); rr(sx - 0.38 * s, sy - 2.1 * s, 0.76 * s, 2.1 * s, 0.18 * s); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.12)'; rr(sx - 0.38 * s, sy - 2.1 * s, 0.3 * s, 2.1 * s, 0.18 * s); ctx.fill(); ctx.globalAlpha = 1;
   } else if (p.k === 'sign'){
     if (s < 3) return; const g = SIGN[p.t];
     ctx.globalAlpha = alpha; ctx.fillStyle = '#39414d'; ctx.fillRect(sx - 0.05 * s, sy - 2.2 * s, 0.1 * s, 2.2 * s);
@@ -383,7 +456,6 @@ function drawProp(p, i, fog, alpha){
       ctx.strokeStyle = 'rgba(50,58,68,0.7)'; ctx.lineWidth = Math.max(1, 0.05 * s);
       for (const o of [-2.3, 2.3]){
         ctx.beginPath(); ctx.moveTo(sx + o * s, sy - 13.2 * s); ctx.quadraticCurveTo((sx + o * s + _b.x + o * _b.s) / 2, (sy - 13.2 * s + _b.y - 13.2 * _b.s) / 2 + 0.9 * s, _b.x + o * _b.s, _b.y - 13.2 * _b.s); ctx.stroke();
-        // a chair hanging mid-span
         const mx = (sx + o * s + _b.x + o * _b.s) / 2, my = (sy - 13.2 * s + _b.y - 13.2 * _b.s) / 2 + 0.45 * s, ms = (s + _b.s) / 2;
         ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx, my + 2.2 * ms); ctx.stroke();
         ctx.fillStyle = 'rgba(40,46,54,0.85)'; ctx.fillRect(mx - 1.1 * ms, my + 2.2 * ms, 2.2 * ms, 0.7 * ms);
@@ -395,44 +467,72 @@ function drawProp(p, i, fog, alpha){
 function drawNet(i, side, alpha){
   const z0 = Math.max(i * SEG, cam.z + 0.7), z1 = (i + 1) * SEG;
   const x0 = at(C.cx, z0) + side * (at(C.wd, z0) + 0.9), x1 = at(C.cx, z1) + side * (at(C.wd, z1) + 0.9);
-  const y0 = at(C.y, z0), y1 = at(C.y, z1);
-  proj(x0, y0, z0, _a); proj(x1, y1, z1, _b);
+  proj(x0, at(C.y, z0), z0, _a); proj(x1, at(C.y, z1), z1, _b);
   if (_a.Z < 0.6) return;
-  ctx.globalAlpha = alpha * 0.82; ctx.fillStyle = '#f26b21';
-  ctx.beginPath(); ctx.moveTo(_a.x, _a.y - 0.15 * _a.s); ctx.lineTo(_b.x, _b.y - 0.15 * _b.s); ctx.lineTo(_b.x, _b.y - 1.3 * _b.s); ctx.lineTo(_a.x, _a.y - 1.3 * _a.s); ctx.fill();
-  ctx.globalAlpha = alpha; ctx.fillStyle = '#b8491a'; ctx.fillRect(_b.x - Math.max(0.5, 0.035 * _b.s), _b.y - 1.45 * _b.s, Math.max(1, 0.07 * _b.s), 1.45 * _b.s);
+  // translucent orange safety mesh with a sagging top edge
+  ctx.globalAlpha = alpha * 0.5; ctx.fillStyle = '#ef7a2e';
+  ctx.beginPath(); ctx.moveTo(_a.x, _a.y - 0.12 * _a.s); ctx.lineTo(_b.x, _b.y - 0.12 * _b.s); ctx.lineTo(_b.x, _b.y - 1.3 * _b.s); ctx.lineTo(_a.x, _a.y - 1.3 * _a.s); ctx.fill();
+  ctx.globalAlpha = alpha * 0.8; ctx.strokeStyle = '#d9621c'; ctx.lineWidth = Math.max(0.6, 0.035 * _a.s);
+  ctx.beginPath();
+  for (const h of [1.3, 0.9, 0.5, 0.14]){ ctx.moveTo(_a.x, _a.y - h * _a.s); ctx.lineTo(_b.x, _b.y - h * _b.s); }
+  ctx.stroke();
+  ctx.globalAlpha = alpha; ctx.fillStyle = '#7c5a3a'; ctx.fillRect(_b.x - Math.max(0.5, 0.03 * _b.s), _b.y - 1.5 * _b.s, Math.max(1, 0.06 * _b.s), 1.5 * _b.s);
   ctx.globalAlpha = 1;
 }
 
 /* ---------- Sky & distance ---------- */
-const CLOUDS = []; { const R = rng(77); for (let i = 0; i < 16; i++) CLOUDS.push({a: R() * 4 - 2, h: 0.05 + R() * 0.55, w: 0.3 + R() * 0.5, d: R()}); }
+let SKY = null; const SW = 1600, SH = 520;
+function buildSky(){
+  const c = mkCanvas(SW, SH), g = c.getContext('2d'), R = rng(2025);
+  const gr = g.createLinearGradient(0, 0, 0, SH); gr.addColorStop(0, '#586a7d'); gr.addColorStop(0.6, '#99a7b5'); gr.addColorStop(1, '#dce2e7');
+  g.fillStyle = gr; g.fillRect(0, 0, SW, SH);
+  g.save(); g.scale(1, 0.5);
+  const puff = (x, y, r, col, a) => { for (const ox of [-SW, 0, SW]){ const q = g.createRadialGradient(x + ox, y, 0, x + ox, y, r); q.addColorStop(0, 'rgba(' + col + ',' + a + ')'); q.addColorStop(1, 'rgba(' + col + ',0)'); g.fillStyle = q; g.fillRect(x + ox - r, y - r, 2 * r, 2 * r); } };
+  for (let i = 0; i < 6; i++) puff(SW * 0.5 + R() * 360 - 180, (SH * 0.5 + R() * 110) * 2, 200 + R() * 140, '140,190,230', 0.5);
+  for (let i = 0; i < 320; i++){
+    const y = R(), r = 60 + R() * 170;
+    const col = y < 0.45 ? (R() < 0.7 ? '74,86,100' : '118,130,144') : y < 0.78 ? (R() < 0.55 ? '234,238,242' : '146,156,168') : '236,240,243';
+    puff(R() * SW, SH * (0.02 + y * 0.95) * 2, r, col, 0.1 + R() * 0.22);
+  }
+  g.restore(); SKY = c;
+}
 function ridge(a, k){ return 0.5 + 0.5 * (Math.sin(a * 3.1 * k + k) * 0.5 + Math.sin(a * 7.3 * k + 2 * k) * 0.3 + Math.sin(a * 17 * k + 1.3) * 0.2); }
 function drawSky(){
   const hy = CY - F * Math.tan(cam.pit);
-  const g = ctx.createLinearGradient(0, hy - H * 0.9, 0, hy);
-  g.addColorStop(0, '#5f7388'); g.addColorStop(0.55, '#aab7c4'); g.addColorStop(1, '#e3e8ec');
-  ctx.fillStyle = g; ctx.fillRect(-W, -H, W * 3, H * 3);
-  for (const c of CLOUDS){
-    const x = CX + (c.a - cam.yaw) * F * 0.9, y = hy - c.h * F * 0.9, w = c.w * F;
-    if (x < -w || x > W + w) continue;
-    ctx.fillStyle = c.d > 0.5 ? 'rgba(240,243,246,0.5)' : 'rgba(84,98,114,0.35)';
-    ctx.beginPath(); ctx.ellipse(x, y, w, w * 0.16, 0, 0, 6.3); ctx.fill();
-  }
-  const layer = (k, hgt, base, col) => {
+  ctx.fillStyle = '#586a7d'; ctx.fillRect(-W, -H, W * 3, H * 3);
+  const dh = F * 0.95, dw = dh * SW / SH;
+  let x0 = CX - dw / 2 - ((cam.yaw * F * 0.9) % dw);
+  while (x0 > -W * 0.4) x0 -= dw;
+  for (; x0 < W * 1.4; x0 += dw) ctx.drawImage(SKY, x0, hy + dh * 0.04 - dh, dw + 1, dh);
+  ctx.fillStyle = '#dce2e7'; ctx.fillRect(-W, hy + dh * 0.04 - 1, W * 3, H);
+  const layer = (k, hgt, base, col, jag) => {
     ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-W, H * 2);
-    for (let x = -W * 0.3; x <= W * 1.3 + 20; x += 20){ const a = cam.yaw + (x - CX) / F; ctx.lineTo(x, hy - F * (base + hgt * ridge(a, k))); }
+    for (let x = -W * 0.3; x <= W * 1.3 + 12; x += 12){ const a = cam.yaw + (x - CX) / F; ctx.lineTo(x, hy - F * (base + hgt * ridge(a, k) + (jag ? 0.006 * Math.sin(a * 230) + 0.004 * Math.sin(a * 517) : 0))); }
     ctx.lineTo(W * 2, H * 2); ctx.fill();
   };
-  layer(1, 0.13, 0.03, '#a9b6c4'); layer(1.7, 0.07, 0.0, '#74879a'); layer(2.6, 0.045, -0.03, '#3f5564');
+  layer(1, 0.12, 0.03, '#b3bfca'); layer(1.7, 0.07, 0.0, '#8395a5'); layer(2.6, 0.045, -0.03, '#31454f', true);
 }
 
 /* ---------- World render ---------- */
-let rowA = {pl:{}, pr:{}, gl:{}, gr:{}}, rowB = {pl:{}, pr:{}, gl:{}, gr:{}};
+const mkRow = () => ({pl:{}, pr:{}, bl:{}, br:{}, gl:{}, gr:{}});
+let rowA = mkRow(), rowB = mkRow();
 function row(z, o){
   const cxv = at(C.cx, z), w = at(C.wd, z), yv = at(C.y, z);
-  proj(cxv - w, yv, z, o.pl); proj(cxv + w, yv, z, o.pr); proj(cxv - w - 70, yv + 0.9, z, o.gl); proj(cxv + w + 70, yv + 0.9, z, o.gr);
+  proj(cxv - w, yv, z, o.pl); proj(cxv + w, yv, z, o.pr); proj(cxv - w + 1.8, yv, z, o.bl); proj(cxv + w - 1.8, yv, z, o.br);
+  proj(cxv - w - 70, yv + 0.9, z, o.gl); proj(cxv + w + 70, yv + 0.9, z, o.gr);
   return o;
 }
+function segCol(i){
+  const t = C.typ[i], n = ((Math.imul(i, 2654435761) >>> 0) % 7) - 3;
+  const c = t === 'ice' ? [188, 208, 224] : t === 'soft' ? [236, 236, 232] : [233, 238, 244];
+  const st = t === 'ice' ? ((i >> 1) & 1) * -9 : t === 'soft' ? (i & 1) * -7 : ((i >> 1) & 1) * -3;
+  return [c[0] + n + st, c[1] + n + st, c[2] + n + st];
+}
+// old ski tracks carved into the piste
+const TRK = []; { const R = rng(31); for (let i = 0; i < 9; i++) TRK.push({o: R() * 1.6 - 0.8, A: 1 + R() * 2.5, lam: 22 + R() * 30, ph: R() * 6.28, x: 0, y: 0, s: 0, seg: -9}); }
+const trkX = (t, z) => at(C.cx, z) + t.o * (at(C.wd, z) - 3.5) + t.A * Math.sin(z * 6.2832 / t.lam + t.ph);
+const ME = {size:1.05, kind:'ski', guide:false, pack:false, jacket:'#14453a', pants:'#1b1f26', helmet:'#15181d', z:0};
+const meS = {x:0, y:0, s:0, on:false};
 let shake = 0;
 const buckets = new Map();
 function render(dt){
@@ -440,28 +540,47 @@ function render(dt){
   setCam(dt);
   ctx.save();
   if (shake > 0){ shake = Math.max(0, shake - dt * 1.6); ctx.translate((Math.random() - 0.5) * 22 * shake, (Math.random() - 0.5) * 22 * shake); }
-  const roll = -(P.lean * 0.065 + P.th * 0.035);
+  const roll = -(P.lean * 0.065 + P.th * 0.035) * (view === 'chase' ? 0.45 : 1);
   ctx.translate(CX, H * 0.6); ctx.rotate(roll); ctx.translate(-CX, -H * 0.6);
   drawSky();
-  const i0 = Math.floor((cam.z + 0.7) / SEG), iEnd = Math.min(C.n - 3, i0 + DRAW);
-  // haze fill under the far end so no gaps ever show
+  const i0 = Math.max(0, Math.floor((cam.z + 0.7) / SEG)), iEnd = Math.min(C.n - 3, i0 + DRAW);
   proj(at(C.cx, (iEnd + 1) * SEG), at(C.y, (iEnd + 1) * SEG), (iEnd + 1) * SEG, _a);
   const g = ctx.createLinearGradient(0, _a.y, 0, H); g.addColorStop(0, rgb(FOG)); g.addColorStop(1, rgb(OFF));
   ctx.fillStyle = g; ctx.fillRect(-W, _a.y - 1, W * 3, H * 2);
   buckets.clear();
-  for (const s of skiers){ const b = Math.floor(s.z / SEG); if (b >= i0 && b <= iEnd){ let a = buckets.get(b); if (!a) buckets.set(b, a = []); a.push(s); } }
+  const put = s => { const b = Math.floor(s.z / SEG); if (b >= i0 && b <= iEnd){ let a = buckets.get(b); if (!a) buckets.set(b, a = []); a.push(s); } };
+  for (const s of skiers) put(s);
+  meS.on = false;
+  if (view === 'chase'){ ME.z = P.z; put(ME); }
   let far = row((iEnd + 1) * SEG, rowA), near = rowB;
   for (let i = iEnd; i >= i0; i--){
-    const zn = i === i0 ? cam.z + 0.7 : i * SEG;
+    const zn = i === i0 ? Math.max(i * SEG, cam.z + 0.7) : i * SEG;
     row(zn, near);
-    const d = zn - cam.z, fog = Math.pow(clamp((d - 50) / 310, 0, 1), 1.15) * 0.92, alpha = clamp((DRAW * SEG - d) / 50, 0, 1);
-    const S = SURF[C.typ[i]], st = (i >> 1) & 1;
-    quad(near.gl, near.gr, far.gr, far.gl, rgb(OFF, fog));
-    let col = S.col;
-    if (C.typ[i] === 'soft') col = (i & 1) ? [240, 235, 224] : S.col;
-    else if (C.typ[i] === 'ice') col = st ? [190, 214, 231] : S.col;
-    else if (st) col = [col[0] - 7, col[1] - 6, col[2] - 4];
-    quad(near.pl, near.pr, far.pr, far.pl, rgb(col, fog));
+    const d = zn - cam.z, fog = Math.pow(clamp((d - 40) / 320, 0, 1), 1.1) * 0.94, alpha = clamp((DRAW * SEG - d) / 50, 0, 1);
+    const typ = C.typ[i];
+    const oc = rgb(OFF, fog);
+    quad(near.gl, near.pl, far.pl, far.gl, oc); quad(near.pr, near.gr, far.gr, far.pr, oc);
+    quad(near.pl, near.pr, far.pr, far.pl, rgb(BERM, fog));
+    quad(near.bl, near.br, far.br, far.bl, rgb(segCol(i), fog));
+    if (d < 105 && typ !== 'ice'){
+      const yv = at(C.y, zn);
+      for (const t of TRK){
+        proj(trkX(t, zn), yv, zn, _a);
+        if (t.seg === i + 1 && _a.Z > 0.6){
+          ctx.strokeStyle = 'rgba(128,146,170,' + (0.27 * (1 - d / 105)).toFixed(3) + ')'; ctx.lineWidth = clamp(0.09 * _a.s, 0.5, 5);
+          ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.lineTo(_a.x, _a.y); ctx.stroke();
+        }
+        t.x = _a.x; t.y = _a.y; t.seg = i;
+      }
+    }
+    if (typ === 'soft' && d < 90 && d > 2){
+      const h = Math.imul(i, 40503) >>> 0, w = at(C.wd, zn) - 2.5;
+      ctx.fillStyle = 'rgba(140,158,184,' + (0.3 * (1 - d / 90)).toFixed(3) + ')';
+      for (let k = 0; k < 3; k++){
+        proj(at(C.cx, zn) + (((h >> (k * 7)) & 127) / 63.5 - 1) * w, at(C.y, zn), zn + k, _a);
+        if (_a.Z > 1){ ctx.beginPath(); ctx.ellipse(_a.x, _a.y, 1.3 * _a.s, Math.max(1, 0.13 * _a.s), 0, 0, 6.3); ctx.fill(); }
+      }
+    }
     if (C.netL[i]) drawNet(i, -1, alpha);
     if (C.netR[i]) drawNet(i, 1, alpha);
     const pr = C.props[i];
@@ -470,33 +589,51 @@ function render(dt){
     if (bk){
       bk.sort((a, b) => b.z - a.z);
       for (const s of bk){
+        if (s === ME){
+          proj(P.x, at(C.y, P.z), P.z, _a); meS.x = _a.x; meS.y = _a.y; meS.s = _a.s; meS.on = true;
+          if (!(P.inv > 0 && P.crashT <= 0 && Math.floor(tNow * 10) % 2)) drawPerson(_a.x, _a.y, _a.s, ME, P.th * 1.05 + P.lean * 0.25, 1, P.crashT > 0);
+          continue;
+        }
         proj(skierX(s), at(C.y, s.z), s.z, _a);
         if (_a.Z < 0.9) continue;
-        drawPerson(_a.x, _a.y, _a.s, s, skierLean(s), alpha);
+        drawPerson(_a.x, _a.y, _a.s, s, skierLean(s), alpha, false);
       }
     }
     const t = far; far = near; near = t;
   }
+  drawSpray(dt);
   ctx.restore();
-  drawSkis(dt);
+  // soft lens vignette
+  const vg = ctx.createRadialGradient(CX, H / 2, Math.max(W, H) * 0.38, CX, H / 2, Math.max(W, H) * 0.78);
+  vg.addColorStop(0, 'rgba(10,18,30,0)'); vg.addColorStop(1, 'rgba(10,18,30,0.3)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  if (view === 'pov') drawSkis();
   if (P.crashT > 0){ ctx.fillStyle = 'rgba(216,30,40,' + (0.35 * P.crashT / 1.3) + ')'; ctx.fillRect(0, 0, W, H); }
   if (state === 'play' || state === 'pause') hud(dt);
 }
 
-/* ---------- Player's skis and snow spray ---------- */
+/* ---------- Snow spray and (first-person) ski tips ---------- */
 const spray = [];
-function drawSkis(dt){
-  if (state === 'title') return;
-  const u = Math.min(W, H) / 400, bx = CX + P.lean * 26 * u, tilt = P.th * 0.35;
+function drawSpray(dt){
+  const u = Math.min(W, H) / 400;
   if (state === 'play' && P.brake > 0.8 && P.crashT <= 0){
     const n = Math.min(6, Math.floor(P.brake * 1.2)), side = P.th > 0 ? -1 : 1;
-    for (let i = 0; i < n; i++) spray.push({x: bx + side * (30 + Math.random() * 50) * u, y: H - 20 * u, vx: side * (120 + Math.random() * 260) * u, vy: -(140 + Math.random() * 260) * u, l: 0.5 + Math.random() * 0.3, r: (3 + Math.random() * 7) * u});
+    if (view === 'chase' && meS.on){
+      const m = meS.s;
+      for (let i = 0; i < n; i++) spray.push({x: meS.x + side * (0.1 + Math.random() * 0.4) * m, y: meS.y - 0.05 * m, vx: side * (0.8 + Math.random() * 2.6) * m, vy: -(0.6 + Math.random() * 2) * m, g: 5 * m, l: 0.45 + Math.random() * 0.3, r: (0.07 + Math.random() * 0.17) * m});
+    } else if (view === 'pov'){
+      const bx = CX + P.lean * 26 * u;
+      for (let i = 0; i < n; i++) spray.push({x: bx + side * (30 + Math.random() * 50) * u, y: H - 20 * u, vx: side * (120 + Math.random() * 260) * u, vy: -(140 + Math.random() * 260) * u, g: 600 * u, l: 0.5 + Math.random() * 0.3, r: (3 + Math.random() * 7) * u});
+    }
   }
   for (let i = spray.length - 1; i >= 0; i--){
     const p = spray[i]; p.l -= dt; if (p.l <= 0){ spray.splice(i, 1); continue; }
-    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * u * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt;
     ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.8, p.l * 1.6) + ')'; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.3); ctx.fill();
   }
+}
+function drawSkis(){
+  if (state === 'title') return;
+  const u = Math.min(W, H) / 400, bx = CX + P.lean * 26 * u, tilt = P.th * 0.35;
   for (const s of [-1, 1]){
     ctx.save(); ctx.translate(bx + s * 46 * u, H + 14 * u); ctx.rotate(tilt - s * 0.07);
     ctx.fillStyle = '#12161c'; rr(-13 * u, -92 * u, 26 * u, 130 * u, 12 * u); ctx.fill();
@@ -599,7 +736,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- Menus ---------- */
-const ov = document.getElementById('ov'), ot = document.getElementById('ot'), ob = document.getElementById('ob'), stats = document.getElementById('stats'), go = document.getElementById('go'), bs = document.getElementById('bs'), bp = document.getElementById('bp');
+const ov = document.getElementById('ov'), ot = document.getElementById('ot'), ob = document.getElementById('ob'), stats = document.getElementById('stats'), go = document.getElementById('go'), bs = document.getElementById('bs'), bv = document.getElementById('bv'), bp = document.getElementById('bp');
 function showCard(title, body, st, btn){
   ot.innerHTML = title; ob.innerHTML = body; go.textContent = btn;
   stats.innerHTML = (st || []).map(s => '<div><b>' + s[1] + '</b>' + s[0] + '</div>').join('');
@@ -611,7 +748,7 @@ function titleCard(){
     '<li><i style="background:#f26b21"></i>Turn left and right. Every turn scrubs speed, shown on the Turn Brake bar. Let go and the skis run back to the fall line.</li>' +
     '<li><i style="background:#7fc4ea"></i>The snow changes: on ice turns barely slow you, in soft snow they brake hard, steep pitches build speed.</li>' +
     '<li><i style="background:#d81e28"></i>Everyone is carving their own arcs. A guide in a red jacket leads a snake of up to four close behind.</li>' +
-    '<li><i style="background:#f4f7fa"></i>Hold both sides to snowplough. Three collisions ends the run.</li></ul>' +
+    '<li><i style="background:#f4f7fa"></i>Hold both sides to snowplough. Three collisions ends the run. View (or V) switches between third-person and first-person.</li></ul>' +
     (best ? '<p class="hint">Best score ' + best + '</p>' : ''), null, 'Start run');
 }
 function pause(){ if (state !== 'play') return; state = 'pause'; showCard('Paused', '<p>Run ' + level + ' \u00b7 ' + Math.round(P.z) + ' m of ' + Math.round(C.finish) + ' m</p>', null, 'Resume'); }
@@ -625,11 +762,14 @@ bp.addEventListener('click', () => { if (state === 'play') pause(); else if (sta
 function soundBtn(){ bs.classList.toggle('off', !soundOn); }
 bs.addEventListener('click', () => { soundOn = !soundOn; try { localStorage.setItem('pisteRushSound', soundOn ? '1' : '0'); } catch(e){} soundBtn(); if (soundOn) initAudio(); else if (AC) AC.suspend(); });
 soundBtn();
+function toggleView(){ view = view === 'chase' ? 'pov' : 'chase'; try { localStorage.setItem('pisteRushView', view); } catch(e){} cam.x = P.x; spray.length = 0; }
+bv.addEventListener('click', toggleView);
 
 /* ---------- Input ---------- */
 addEventListener('keydown', e => {
   if (e.code === 'ArrowLeft' || e.code === 'KeyA'){ inp.kl = true; e.preventDefault(); }
   else if (e.code === 'ArrowRight' || e.code === 'KeyD'){ inp.kr = true; e.preventDefault(); }
+  else if (e.code === 'KeyV' || e.code === 'KeyC') toggleView();
   else if (e.code === 'KeyP' || e.code === 'Escape'){ if (state === 'play') pause(); else if (state === 'pause') goBtn(); }
   else if ((e.code === 'Space' || e.code === 'Enter') && state !== 'play'){ e.preventDefault(); goBtn(); }
 });
@@ -643,7 +783,7 @@ addEventListener('blur', () => { inp.kl = inp.kr = false; inp.ptr.clear(); });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ---------- Main loop ---------- */
-build(1); populate(1); P.z = 60; P.x = at(C.cx, 60); titleCard();
+buildTrees(); buildSky(); build(1); populate(1); P.z = 60; P.x = at(C.cx, 60); titleCard();
 let lastT = 0;
 function frame(ms){
   const dt = Math.min(0.05, (ms - lastT) / 1000 || 0.016); lastT = ms; tNow = ms / 1000;
