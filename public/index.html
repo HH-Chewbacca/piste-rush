@@ -203,7 +203,8 @@ const held = () => { let l = inp.kl, r = inp.kr; inp.ptr.forEach(s => { if (s < 
 function startRun(lv, keepScore){
   level = lv; build(level); populate(level);
   P.z = 24; P.x = at(C.cx, P.z); P.v = 5; P.th = 0; P.lean = 0; P.brake = 0; P.crashT = 0; P.inv = 0;
-  if (!keepScore){ score = 0; lives = 3; }
+  if (!keepScore) score = 0;
+  lives = 3;
   passed = 0; close = 0; topV = 0; runT = 0; lastTyp = ''; combo = 0;
   state = 'play'; ov.classList.add('hide'); initAudio();
 }
