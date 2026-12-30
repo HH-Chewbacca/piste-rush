@@ -35,6 +35,20 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 #stats b{display:block;font-size:20px;color:var(--snow)}
 #go{margin-top:8px;width:100%;padding:14px;border:0;border-radius:14px;background:var(--net);color:#fff;font:800 18px system-ui;cursor:pointer}
 .hint{font-size:12px!important;color:#93a2b3!important}
+#lb:empty{display:none}
+#lb{margin:10px 0 4px;background:rgba(255,255,255,.06);border-radius:12px;padding:10px 12px;text-align:left}
+#lb h2{margin:0 0 6px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#aebbc9;display:flex;align-items:center;justify-content:space-between;gap:8px}
+#lb h2 button,#lb .lnk{background:none;border:0;color:#f2a15f;font:700 14px system-ui;padding:2px 8px;cursor:pointer}
+#lb ol{margin:0;padding:0;list-style:none;font-size:14px}
+#lb li{display:flex;gap:8px;padding:3px 0;color:#d5dde6}
+#lb li.me{color:#fff;font-weight:800}
+#lb li span:first-child{width:20px;color:#93a2b3}
+#lb li span:nth-child(2){flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lb form{display:flex;gap:8px;margin:4px 0 8px}
+#lb input{flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.3);color:#fff;font:600 16px system-ui;-webkit-user-select:text;user-select:text}
+#lb form button{padding:10px 14px;border:0;border-radius:10px;background:#f26b21;color:#fff;font:800 14px system-ui;cursor:pointer}
+#opt{margin-top:8px;width:100%;padding:10px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:transparent;color:#d5dde6;font:700 14px system-ui;cursor:pointer}
+#opt.hide{display:none}
 </style>
 </head>
 <body>
@@ -44,8 +58,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <h1 id="ot">Piste <span>Rush</span></h1>
   <div id="ob"></div>
   <div id="stats"></div>
+  <div id="lb"></div>
   <button id="go">Start run</button>
-  <p class="hint" id="oh">Keyboard: arrow keys or A / D. Touch: hold the left or right side of the screen.</p>
+  <button id="opt"></button>
+  <p class="hint" id="oh">Keyboard: arrows or A / D to turn, down / up to schuss and stand. Touch: hold a side to turn, swipe down to schuss, swipe up to stand.</p>
 </div></div>
 <script>
 'use strict';
@@ -193,18 +209,20 @@ function skierX(s){ return at(C.cx, s.z) + skierRel(s); }
 function skierLean(s){ return Math.cos(s.z * 6.2832 / s.lam + s.ph) * Math.min(1, s.A / 4); }
 
 /* ---------- Player & game state ---------- */
-const P = {x:0, z:0, v:0, th:0, lean:0, brake:0, crashT:0, inv:0};
+const P = {x:0, z:0, v:0, th:0, lean:0, brake:0, crashT:0, inv:0, tuck:0, tuckOn:false};
+let runStart = 0;
 let state = 'title', level = 1, lives = 3, score = 0, penalties = 0, passed = 0, close = 0, topV = 0, runT = 0, tNow = 0;
 let banner = {t:0, a:'', b:''}, toast = {t:0, s:''}, lastTyp = '', combo = 0, comboT = 0;
 let best = 0; try { best = +localStorage.getItem('pisteRushBest') || 0; } catch(e){}
 const inp = {kl:false, kr:false, ptr:new Map()};
-const held = () => { let l = inp.kl, r = inp.kr; inp.ptr.forEach(s => { if (s < 0) l = true; else r = true; }); return {l, r}; };
+const held = () => { let l = inp.kl, r = inp.kr; const now = performance.now(); inp.ptr.forEach(s => { if (s.sw || now - s.t0 < 70) return; if (s.side < 0) l = true; else r = true; }); return {l, r}; };
 
 function startRun(lv, keepScore){
   level = lv; build(level); populate(level);
   P.z = 24; P.x = at(C.cx, P.z); P.v = 5; P.th = 0; P.lean = 0; P.brake = 0; P.crashT = 0; P.inv = 0;
   if (!keepScore) score = 0;
-  lives = 3;
+  lives = 3; runStart = score; P.tuck = 0; P.tuckOn = false;
+  if (tiltOn) enableTilt();
   passed = 0; close = 0; penalties = 0; topV = 0; runT = 0; lastTyp = ''; combo = 0;
   state = 'play'; ov.classList.add('hide'); initAudio();
 }
@@ -234,18 +252,29 @@ function update(dt){
     lastTyp = t;
   }
   const th0 = P.th;
+  // schuss: crouch for less drag and more speed, at the cost of slower steering
+  if (plough) P.tuckOn = false;
+  P.tuck = lerp(P.tuck, P.tuckOn ? 1 : 0, Math.min(1, dt * 6));
+  const tr = 1.9 * S.steer * (1 - 0.4 * P.tuck);
+  let leanT = steer;
+  const tilting = tiltOn && tiltVal !== null && performance.now() - tiltSeen < 1000;
   if (plough) P.th -= Math.sign(P.th) * Math.min(Math.abs(P.th), 2.2 * dt);
-  else if (steer) P.th += steer * 1.9 * S.steer * dt;
+  else if (steer) P.th += steer * tr * dt;
+  else if (tilting){
+    // tilt sets the angle across the hill; level phone runs the fall line
+    const tv = Math.abs(tiltVal) < 0.08 ? 0 : (tiltVal - Math.sign(tiltVal) * 0.08) / 0.92, d = tv * 1.25 - P.th;
+    P.th += Math.sign(d) * Math.min(Math.abs(d), tr * dt); leanT = tv;
+  }
   else P.th -= Math.sign(P.th) * Math.min(Math.abs(P.th), 0.9 * dt);
   P.th = clamp(P.th, -1.25, 1.25);
-  P.lean = lerp(P.lean, plough ? 0 : steer, Math.min(1, dt * 6));
+  P.lean = lerp(P.lean, plough ? 0 : leanT, Math.min(1, dt * 6));
   const rate = Math.abs(P.th - th0) / dt;
   // turning scrubs speed; how hard depends on the surface
   let scrub = S.grip * (0.24 * Math.abs(Math.sin(P.th)) * P.v + 0.07 * rate * P.v);
   if (plough) scrub += S.grip * (1.6 + 0.12 * P.v);
   const rel = P.x - at(C.cx, P.z), edge = at(C.wd, P.z);
   const offp = Math.abs(rel) > edge;
-  let a = G * Math.sin(alpha) * Math.cos(P.th) - S.mu * G * Math.cos(alpha) - 0.007 * P.v * P.v - scrub;
+  let a = G * Math.sin(alpha) * Math.cos(P.th) - S.mu * G * Math.cos(alpha) - 0.007 * (1 - 0.5 * P.tuck) * P.v * P.v - scrub;
   if (offp) a -= 1.5 + 0.2 * P.v;
   P.v = Math.max(offp ? 3 : 1.2, P.v + a * dt);
   P.brake = lerp(P.brake, scrub, Math.min(1, dt * 8));
@@ -274,7 +303,7 @@ function update(dt){
   if (P.z >= C.finish) endRun(true);
 }
 function crash(s){
-  lives--; P.crashT = 1.3; combo = 0; shake = 1; thump();
+  lives--; P.crashT = 1.3; combo = 0; shake = 1; thump(); P.tuckOn = false;
   // hitting a ski school costs points as well as a life
   const pen = s && s.guide ? 500 : s && s.trainee ? 300 : 0;
   if (pen){ const took = Math.min(pen, Math.floor(score)); score -= took; penalties += pen; }
@@ -291,6 +320,7 @@ function endRun(done){
     done ? '<p>Clean to the lift station. The next run is busier.</p>' : '<p>Three collisions and ski patrol takes your pass.</p>',
     [['Score', score + (isBest ? ' \u2605' : '')], ['Best', best], ['Time', fmtT(runT)], ['Top speed', Math.round(topV * 3.6) + ' km/h'], ['Overtaken', passed], ['Close passes', close]].concat(penalties ? [['Ski school penalties', '\u2212' + penalties]] : []),
     done ? 'Next run' : 'Try again');
+  showBoard(level, Math.max(0, Math.round(score - runStart)));
 }
 const fmtT = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 
@@ -315,7 +345,7 @@ function setCam(dt){
     cam.yaw = lerp(cam.yaw, pd * 0.85 + P.th * 0.18, Math.min(1, dt * 4));
     cam.pit = lerp(cam.pit, at(C.al, P.z + 10) * 0.55 + 0.05, Math.min(1, dt * 2.5));
   } else {
-    cam.z = P.z - 2.2; cam.x = P.x - Math.sin(pd + P.th) * 1.2; cam.y = at(C.y, Math.max(0, cam.z)) + 1.7;
+    cam.z = P.z - 2.2; cam.x = P.x - Math.sin(pd + P.th) * 1.2; cam.y = at(C.y, Math.max(0, cam.z)) + 1.7 - 0.55 * P.tuck;
     cam.yaw = lerp(cam.yaw, pd * 0.85 + P.th * 0.3, Math.min(1, dt * 5));
     cam.pit = lerp(cam.pit, at(C.al, P.z + 14) * 0.62, Math.min(1, dt * 2.5));
   }
@@ -387,6 +417,7 @@ function drawPerson(sx, sy, s, p, lean, alpha, fall){
   }
   if (fall){ ctx.translate(0, -0.25 * k); ctx.rotate(1.4); }
   ctx.rotate(L * 0.27);
+  if (p.tuck) ctx.scale(1 + 0.1 * p.tuck, 1 - 0.32 * p.tuck);
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   const board = p.kind === 'board';
   if (board){
@@ -560,7 +591,7 @@ function render(dt){
   const put = s => { const b = Math.floor(s.z / SEG); if (b >= i0 && b <= iEnd){ let a = buckets.get(b); if (!a) buckets.set(b, a = []); a.push(s); } };
   for (const s of skiers) put(s);
   meS.on = false;
-  if (view === 'chase'){ ME.z = P.z; put(ME); }
+  if (view === 'chase'){ ME.z = P.z; ME.tuck = P.tuck; put(ME); }
   let far = row((iEnd + 1) * SEG, rowA), near = rowB;
   for (let i = iEnd; i >= i0; i--){
     const zn = i === i0 ? Math.max(i * SEG, cam.z + 0.7) : i * SEG;
@@ -663,7 +694,8 @@ function hud(dt){
   ctx.fillStyle = '#f4f7fa'; ctx.font = '800 ' + (38 * u) + 'px system-ui'; const sp = String(Math.round(down * 3.6)); ctx.fillText(sp, pad + 12 * u, pad + 42 * u);
   const sw = ctx.measureText(sp).width;
   ctx.font = '600 ' + (11 * u) + 'px system-ui'; ctx.fillStyle = '#aebbc9';
-  ctx.fillText('km/h downhill', pad + 18 * u + sw, pad + 28 * u);
+  if (P.tuckOn){ ctx.fillStyle = '#f2a15f'; ctx.fillText('km/h \u00b7 SCHUSS', pad + 18 * u + sw, pad + 28 * u); ctx.fillStyle = '#aebbc9'; }
+  else ctx.fillText('km/h downhill', pad + 18 * u + sw, pad + 28 * u);
   ctx.fillText('dropping ' + drop.toFixed(1) + ' m/s', pad + 18 * u + sw, pad + 42 * u);
   ctx.fillText('TURN BRAKE', pad + 12 * u, pad + 60 * u);
   ctx.textAlign = 'right'; ctx.fillText('grip \u00d7' + S.grip.toFixed(2).replace(/0$/, ''), pad + pw - 12 * u, pad + 60 * u); ctx.textAlign = 'left';
@@ -709,7 +741,7 @@ function hud(dt){
   if (P.inv > 0 && P.crashT <= 0 && Math.floor(tNow * 6) % 2){ ctx.font = '700 ' + (13 * u) + 'px system-ui'; ctx.fillStyle = '#fff'; ctx.fillText('Getting going\u2026', CX, H * 0.6); }
   if (runT < 6 && level === 1){
     ctx.globalAlpha = clamp(6 - runT, 0, 1) * 0.85; ctx.font = '700 ' + (15 * u) + 'px system-ui'; ctx.fillStyle = '#0c1624';
-    ctx.textAlign = 'left'; ctx.fillText('\u25c0 hold to turn left', 18, H - 150 * u); ctx.textAlign = 'right'; ctx.fillText('hold to turn right \u25b6', W - 40 * u, H - 150 * u); ctx.globalAlpha = 1;
+    ctx.textAlign = 'left'; ctx.fillText(tiltOn ? '\u25c0 tilt to turn' : '\u25c0 hold to turn left', 18, H - 150 * u); ctx.textAlign = 'right'; ctx.fillText(tiltOn ? 'tilt to turn \u25b6' : 'hold to turn right \u25b6', W - 40 * u, H - 150 * u); ctx.textAlign = 'center'; ctx.fillText('swipe down to schuss, up to stand', CX, H - 122 * u); ctx.globalAlpha = 1;
   }
   ctx.textAlign = 'left';
 }
@@ -749,6 +781,7 @@ const ov = document.getElementById('ov'), ot = document.getElementById('ot'), ob
 function showCard(title, body, st, btn){
   ot.innerHTML = title; ob.innerHTML = body; go.textContent = btn;
   stats.innerHTML = (st || []).map(s => '<div><b>' + s[1] + '</b>' + s[0] + '</div>').join('');
+  lb.innerHTML = ''; lbSeq++; opt.classList.add('hide');
   ov.classList.remove('hide');
 }
 function titleCard(){
@@ -757,9 +790,65 @@ function titleCard(){
     '<li><i style="background:#f26b21"></i>Turn left and right. Every turn scrubs speed, shown on the Turn Brake bar. Let go and the skis run back to the fall line.</li>' +
     '<li><i style="background:#7fc4ea"></i>The snow changes: on ice turns barely slow you, in soft snow they brake hard, steep pitches build speed.</li>' +
     '<li><i style="background:#d81e28"></i>Everyone is carving their own arcs. A guide in a red jacket leads a snake of up to four close behind. Hitting the instructor costs 500 points and a trainee 300, on top of the life.</li>' +
-    '<li><i style="background:#f4f7fa"></i>Hold both sides to snowplough. Three collisions ends the run. View (or V) switches between third-person and first-person.</li></ul>' +
+    '<li><i style="background:#f4f7fa"></i>Swipe down to schuss: a tuck that is faster but steers slower. Swipe up to stand. Hold both sides to snowplough. Three collisions ends the run.</li></ul>' +
     (best ? '<p class="hint">Best score ' + best + '</p>' : ''), null, 'Start run');
+  optLabel(); opt.classList.remove('hide'); showBoard(1, null);
 }
+
+/* ---------- Daily leaderboard ---------- */
+const lb = document.getElementById('lb'), opt = document.getElementById('opt');
+let lbSeq = 0, playerName = ''; try { playerName = localStorage.getItem('pisteRushName') || ''; } catch(e){}
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function boardList(d){
+  if (!d || !d.scores || !d.scores.length) return '<p class="hint">No scores yet today. Be the first.</p>';
+  const me = playerName.toLowerCase();
+  return '<ol>' + d.scores.map((e, i) => '<li' + (e.name.toLowerCase() === me ? ' class="me"' : '') + '><span>' + (i + 1) + '</span><span>' + esc(e.name) + '</span><span>' + e.score + '</span></li>').join('') + '</ol>';
+}
+async function showBoard(run, submit, askName){
+  const seq = ++lbSeq, browse = submit === null;
+  const head = '<h2>' + (browse ? '<button data-r="' + (run - 1) + '"' + (run <= 1 ? ' disabled style="opacity:.3"' : '') + '>\u25c0</button>' : '') + '<span>Today\u2019s top scores \u00b7 Run ' + run + '</span>' + (browse ? '<button data-r="' + (run + 1) + '">\u25b6</button>' : '') + '</h2>';
+  const needName = !browse && (!playerName || askName);
+  const form = needName ? '<form><input id="nm" maxlength="16" placeholder="Your name for the leaderboard" autocomplete="nickname" value="' + esc(playerName) + '"><button>Save</button></form>' : '';
+  const draw = (inner) => {
+    if (seq !== lbSeq) return;
+    lb.innerHTML = head + form + inner;
+    lb.querySelectorAll('h2 button').forEach(b => b.addEventListener('click', () => showBoard(Math.max(1, +b.dataset.r), null)));
+    const f = lb.querySelector('form');
+    if (f) f.addEventListener('submit', e => { e.preventDefault(); const v = lb.querySelector('#nm').value.replace(/\s+/g, ' ').trim().slice(0, 16); if (!v) return; playerName = v; try { localStorage.setItem('pisteRushName', v); } catch(_){} showBoard(run, submit); });
+    const c = lb.querySelector('.lnk'); if (c) c.addEventListener('click', () => showBoard(run, submit, true));
+  };
+  draw('<p class="hint">Loading\u2026</p>');
+  try {
+    const post = !browse && !needName;
+    const r = await fetch(post ? '/api/scores' : '/api/scores?run=' + run, post ? {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({name: playerName, run, score: submit})} : undefined);
+    if (!r.ok) throw 0;
+    const d = await r.json();
+    draw(boardList(d) + (post ? '<p class="hint">This run: ' + submit + (d.rank ? ' \u00b7 you are ' + d.rank + (d.rank === 1 ? 'st' : d.rank === 2 ? 'nd' : d.rank === 3 ? 'rd' : 'th') + ' today as ' + esc(playerName) : '') + ' <button class="lnk">change name</button></p>' : needName ? '<p class="hint">Enter a name to post your ' + submit + ' points.</p>' : ''));
+  } catch(e){ draw('<p class="hint">Leaderboard is not reachable right now.</p>'); }
+}
+
+/* ---------- Tilt steering ---------- */
+let tiltOn = false, tiltVal = null, tiltSeen = 0; try { tiltOn = localStorage.getItem('pisteRushTilt') === '1'; } catch(e){}
+function onTilt(e){
+  if (e.gamma == null || e.beta == null) return;
+  const a = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  const r = a === 90 ? e.beta : (a === 270 || a === -90) ? -e.beta : a === 180 ? -e.gamma : e.gamma;
+  tiltVal = clamp(r / 28, -1, 1); tiltSeen = performance.now();
+}
+async function enableTilt(){
+  try {
+    if (typeof DeviceOrientationEvent === 'undefined') return false;
+    if (DeviceOrientationEvent.requestPermission && (await DeviceOrientationEvent.requestPermission()) !== 'granted') return false;
+    window.addEventListener('deviceorientation', onTilt); return true;
+  } catch(e){ return false; }
+}
+function optLabel(msg){ opt.textContent = msg || ('Steering: ' + (tiltOn ? 'tilt the phone' : 'touch or keys') + ' (tap to change)'); }
+opt.addEventListener('click', async () => {
+  if (tiltOn){ tiltOn = false; optLabel(); }
+  else if (await enableTilt()){ tiltOn = true; optLabel(); }
+  else { optLabel('Tilt is not available here (motion access refused or no sensor)'); return; }
+  try { localStorage.setItem('pisteRushTilt', tiltOn ? '1' : '0'); } catch(e){}
+});
 function pause(){ if (state !== 'play') return; state = 'pause'; showCard('Paused', '<p>Run ' + level + ' \u00b7 ' + Math.round(P.z) + ' m of ' + Math.round(C.finish) + ' m</p>', null, 'Resume'); }
 function goBtn(){
   if (state === 'pause'){ state = 'play'; ov.classList.add('hide'); initAudio(); }
@@ -776,6 +865,9 @@ bv.addEventListener('click', toggleView);
 
 /* ---------- Input ---------- */
 addEventListener('keydown', e => {
+  if (e.target && e.target.tagName === 'INPUT') return;
+  if ((e.code === 'ArrowDown' || e.code === 'KeyS') && state === 'play'){ P.tuckOn = true; e.preventDefault(); return; }
+  if ((e.code === 'ArrowUp' || e.code === 'KeyW') && state === 'play'){ P.tuckOn = false; e.preventDefault(); return; }
   if (e.code === 'ArrowLeft' || e.code === 'KeyA'){ inp.kl = true; e.preventDefault(); }
   else if (e.code === 'ArrowRight' || e.code === 'KeyD'){ inp.kr = true; e.preventDefault(); }
   else if (e.code === 'KeyV' || e.code === 'KeyC') toggleView();
@@ -784,8 +876,14 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { if (e.code === 'ArrowLeft' || e.code === 'KeyA') inp.kl = false; if (e.code === 'ArrowRight' || e.code === 'KeyD') inp.kr = false; });
 const side = e => e.clientX < W / 2 ? -1 : 1;
-cv.addEventListener('pointerdown', e => { inp.ptr.set(e.pointerId, side(e)); try { cv.setPointerCapture(e.pointerId); } catch(_){} e.preventDefault(); });
-cv.addEventListener('pointermove', e => { if (inp.ptr.has(e.pointerId)) inp.ptr.set(e.pointerId, side(e)); });
+cv.addEventListener('pointerdown', e => { inp.ptr.set(e.pointerId, {side: side(e), x0: e.clientX, y0: e.clientY, t0: performance.now(), sw: false}); try { cv.setPointerCapture(e.pointerId); } catch(_){} e.preventDefault(); });
+cv.addEventListener('pointermove', e => {
+  const s = inp.ptr.get(e.pointerId); if (!s) return;
+  const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
+  // a quick vertical swipe: down = schuss, up = stand
+  if (!s.sw && performance.now() - s.t0 < 500 && Math.abs(dy) > 45 && Math.abs(dy) > 1.5 * Math.abs(dx)){ s.sw = true; if (state === 'play' && P.crashT <= 0) P.tuckOn = dy > 0; }
+  if (!s.sw) s.side = side(e);
+});
 const up = e => inp.ptr.delete(e.pointerId);
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('lostpointercapture', up);
 addEventListener('blur', () => { inp.kl = inp.kr = false; inp.ptr.clear(); });
