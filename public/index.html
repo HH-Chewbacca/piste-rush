@@ -396,8 +396,13 @@ function drawPerson(sx, sy, s, p, lean, alpha, fall){
     // ski tails trail toward the camera and swing with the turn
     ctx.strokeStyle = '#15181d'; ctx.lineWidth = 0.075 * k;
     for (const o of [-0.17, 0.17]){ ctx.beginPath(); ctx.moveTo((o + L * 0.04) * k, -0.14 * k); ctx.lineTo((o - L * 0.2) * k, 0.2 * k); ctx.stroke(); }
-    ctx.strokeStyle = '#444b55'; ctx.lineWidth = Math.max(1, 0.025 * k);
-    ctx.beginPath(); ctx.moveTo(-0.47 * k, -0.93 * k); ctx.lineTo(-0.64 * k, -0.05 * k); ctx.moveTo(0.47 * k, -0.93 * k); ctx.lineTo(0.64 * k, -0.05 * k); ctx.stroke();
+    // poles: hair-thin, and left off distant figures where they would read as extra legs
+    if (k > 16){
+      ctx.globalAlpha = alpha * clamp((k - 16) / 14, 0, 1) * 0.85;
+      ctx.strokeStyle = '#6a727d'; ctx.lineWidth = clamp(0.014 * k, 0.5, 2.5);
+      ctx.beginPath(); ctx.moveTo(-0.47 * k, -0.93 * k); ctx.lineTo(-0.7 * k, -0.22 * k); ctx.moveTo(0.47 * k, -0.93 * k); ctx.lineTo(0.7 * k, -0.22 * k); ctx.stroke();
+      ctx.globalAlpha = alpha;
+    }
   }
   // legs with bent knees, boots
   const st = board ? 0.26 : 0.16;
