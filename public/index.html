@@ -872,9 +872,11 @@ function titleCard(){
 const lb = document.getElementById('lb'), opt = document.getElementById('opt');
 let lbSeq = 0, playerName = ''; try { playerName = localStorage.getItem('pisteRushName') || ''; } catch(e){}
 const esc = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function boardList(d){
-  if (!d || !d.scores || !d.scores.length) return '<p class="hint">No scores yet today. Be the first.</p>';
+function boardList(d, all){
+  const rows = d && (all ? d.allTime : d.scores);
+  if (!rows || !rows.length) return '<p class="hint">' + (all ? 'No scores yet.' : 'No scores yet today. Be the first.') + '</p>';
   const me = playerName.toLowerCase();
+  d = {scores: rows};
   return '<ol>' + d.scores.map((e, i) => '<li' + (e.name.toLowerCase() === me ? ' class="me"' : '') + '><span>' + (i + 1) + '</span><span>' + esc(e.name) + '</span><span>' + e.score + '</span></li>').join('') + '</ol>';
 }
 async function showBoard(run, submit, askName){
@@ -897,7 +899,9 @@ async function showBoard(run, submit, askName){
     const r = await fetch(post ? '/api/scores' : '/api/scores?run=' + run, post ? {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({name: playerName, run, score: submit})} : undefined);
     if (!r.ok) throw 0;
     const d = await r.json();
-    draw(boardList(d) + (post ? '<p class="hint">This run: ' + submit + (d.rank ? ' \u00b7 you are ' + d.rank + (d.rank === 1 ? 'st' : d.rank === 2 ? 'nd' : d.rank === 3 ? 'rd' : 'th') + ' today as ' + esc(playerName) : '') + ' <button class="lnk">change name</button></p>' : needName ? (browse ? '' : '<p class="hint">Enter a name to post your ' + submit + ' points.</p>') : playerName ? '<p class="hint">Playing as ' + esc(playerName) + ' <button class="lnk">change name</button></p>' : ''));
+    const ord = n => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+    const allHtml = '<h2 style="margin-top:12px"><span>All-time top scores \u00b7 Run ' + run + '</span></h2>' + boardList(d, true) + (post && d.allRank ? '<p class="hint">You are ' + ord(d.allRank) + ' all-time on this run.</p>' : '');
+    draw(boardList(d) + allHtml + (post ? '<p class="hint">This run: ' + submit + (d.rank ? ' \u00b7 you are ' + d.rank + (d.rank === 1 ? 'st' : d.rank === 2 ? 'nd' : d.rank === 3 ? 'rd' : 'th') + ' today as ' + esc(playerName) : '') + ' <button class="lnk">change name</button></p>' : needName ? (browse ? '' : '<p class="hint">Enter a name to post your ' + submit + ' points.</p>') : playerName ? '<p class="hint">Playing as ' + esc(playerName) + ' <button class="lnk">change name</button></p>' : ''));
   } catch(e){ draw('<p class="hint">Leaderboard is not reachable right now.</p>'); }
 }
 
